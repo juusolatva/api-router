@@ -1,0 +1,58 @@
+# api-router configuration. Copy to config.toml (git-ignored) and edit.
+# Without a config.toml, the router enables mistral, gemini, openai and anthropic
+# for whichever of their API key environment variables are set.
+#
+# API keys are never written here: each provider names the environment variable
+# that holds its key (put them in .env, see .env.example).
+
+[server]
+host = "127.0.0.1"           # keep on localhost unless you set ROUTER_API_KEY
+port = 4000
+# api_key_env = "ROUTER_API_KEY"   # if this variable is set, clients must send it as a Bearer token
+models_cache_seconds = 600   # how long upstream model lists are cached
+# default_provider = "gemini"      # route model names without a "<provider>/" prefix here
+# allowed_hosts = ["my-pc.lan"]    # host names clients may use; default: localhost names when bound
+#                                  # to localhost, no check otherwise; ["*"] turns the check off
+# cors_origins = ["http://localhost:3000"]  # browser apps allowed to call the router directly
+
+# Each provider is reached as "<provider name>/<upstream model id>",
+# e.g. "gemini/gemini-2.5-flash" or "anthropic/claude-haiku-5-5".
+
+[providers.mistral]
+kind = "mistral"
+# api_key_env = "MISTRAL_API_KEY"
+# base_url = "https://api.mistral.ai/v1"
+
+[providers.gemini]
+kind = "gemini"
+# api_key_env = "GEMINI_API_KEY"
+# base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+# models = ["gemini-2.5-flash", "gemini-2.5-pro"]   # fixed list instead of asking the API
+
+[providers.openai]
+kind = "openai"
+# api_key_env = "OPENAI_API_KEY"
+
+[providers.anthropic]
+kind = "anthropic"
+# api_key_env = "ANTHROPIC_API_KEY"
+# default_max_tokens = 16000   # Claude requires max_tokens; used when the client sends none
+# expose_thinking = false      # true: request summarized thinking and return it as reasoning_content
+# anthropic_version = "2026-10-21"
+
+# Any other OpenAI-compatible server (LM Studio, Ollama's /v1, vLLM...).
+# [providers.local]
+# kind = "openai_compatible"
+# base_url = "http://localhost:1234/v1"
+# api_key_env = ""             # leave unset/empty when no key is needed
+
+# Options for every provider:
+#   enabled = false            # keep the block but turn the provider off
+#   timeout = 600              # seconds
+#   drop_params = ["foo"]      # request fields to strip before forwarding
+
+# Short names your apps can use; they also appear in /v1/models.
+[aliases]
+# "fast" = "gemini/gemini-2.5-flash"
+# "smart" = "anthropic/claude-sonnet-5-5"
+# "local" = "local/qwen3-8b"
