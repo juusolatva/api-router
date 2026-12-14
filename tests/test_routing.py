@@ -99,7 +99,8 @@ def test_anthropic_models_pagination(client, mock):
         httpx.Response(200, json={"data": [{"id": "b"}], "has_more": False, "last_id": "b"}),
     ]
     ids = [m["id"] for m in client.get("/v1/models").json()["data"]]
-    assert "anthropic/a" in ids and "anthropic/b" in ids
+    assert "anthropic/a" in ids
+    assert "anthropic/b" in ids
     assert route.calls[1].request.url.params["after_id"] == "a"
     assert route.calls[0].request.headers["x-api-key"] == "test-anthropic_api_key"
 

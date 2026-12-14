@@ -24,7 +24,8 @@ def test_openai_max_tokens_renamed(client, mock):
     route = mock.post(f"{OPENAI}/chat/completions").respond(json={})
     client.post("/v1/chat/completions", json={"model": "openai/gpt-5-nano", "messages": MSGS, "max_tokens": 50})
     body = sent(route)
-    assert body["max_completion_tokens"] == 50 and "max_tokens" not in body
+    assert body["max_completion_tokens"] == 50
+    assert "max_tokens" not in body
 
 
 def test_mistral_fixups(client, mock):
@@ -42,9 +43,12 @@ def test_mistral_fixups(client, mock):
         },
     )
     body = sent(route)
-    assert body["random_seed"] == 7 and "seed" not in body
-    assert body["max_tokens"] == 20 and "max_completion_tokens" not in body
-    assert "user" not in body and "stream_options" not in body
+    assert body["random_seed"] == 7
+    assert "seed" not in body
+    assert body["max_tokens"] == 20
+    assert "max_completion_tokens" not in body
+    assert "user" not in body
+    assert "stream_options" not in body
     assert body["temperature"] == 0.3
 
 

@@ -164,7 +164,8 @@ def test_response_formats_and_effort():
     )
     assert r["output_config"] == {"format": {"type": "json_schema", "schema": schema}, "effort": "low"}
     r = req({"messages": [{"role": "user", "content": "x"}], "response_format": {"type": "json_object"}})
-    assert "JSON object" in r["system"] and "output_config" not in r
+    assert "JSON object" in r["system"]
+    assert "output_config" not in r
 
 
 def test_expose_thinking_and_user_metadata():
@@ -323,7 +324,8 @@ def test_stream_translation(client, mock):
     finish = [e["choices"][0]["finish_reason"] for e in events[:-1] if e["choices"]]
     assert finish[-1] == "tool_calls"
     usage_chunk = events[-2]
-    assert usage_chunk["choices"] == [] and usage_chunk["usage"]["completion_tokens"] == 30
+    assert usage_chunk["choices"] == []
+    assert usage_chunk["usage"]["completion_tokens"] == 30
     assert usage_chunk["usage"]["prompt_tokens"] == 20
 
     # The streamed turn was cached: replaying it restores the thinking block and signature.

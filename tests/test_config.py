@@ -19,7 +19,8 @@ def test_defaults_without_file_enable_providers_with_keys(monkeypatch):
     config = load_config(None)
     assert list(config.providers) == ["gemini"]
     assert config.providers["gemini"].base_url == "https://generativelanguage.googleapis.com/v1beta/openai"
-    assert config.server.port == 4000 and config.server.host == "127.0.0.1"
+    assert config.server.port == 4000
+    assert config.server.host == "127.0.0.1"
     assert config.server.api_key is None
 
 
@@ -47,15 +48,19 @@ def test_disabled_provider(tmp_path, monkeypatch):
     assert config.providers == {}
 
 
-def test_bad_kind_and_names(tmp_path):
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param('[providers.x]\nkind = "bogus"\n', id="unknown-kind"),
+        pytest.param('[providers."a/b"]\nkind = "openai_compatible"\nbase_url = "http://x"\n', id="slash-in-name"),
+        pytest.param('[providers.x]\nkind = "openai_compatible"\n', id="missing-base-url"),
+        pytest.param("not toml [", id="invalid-toml"),
+    ],
+)
+def test_bad_kind_and_names(tmp_path, text):
+    path = write(tmp_path, text)
     with pytest.raises(ConfigError):
-        load_config(write(tmp_path, '[providers.x]\nkind = "bogus"\n'))
-    with pytest.raises(ConfigError):
-        load_config(write(tmp_path, '[providers."a/b"]\nkind = "openai_compatible"\nbase_url = "http://x"\n'))
-    with pytest.raises(ConfigError):
-        load_config(write(tmp_path, '[providers.x]\nkind = "openai_compatible"\n'))
-    with pytest.raises(ConfigError):
-        load_config(write(tmp_path, "not toml ["))
+        load_config(path)
 
 
 def test_unknown_default_provider_ignored(tmp_path, monkeypatch):

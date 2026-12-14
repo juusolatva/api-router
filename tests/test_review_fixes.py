@@ -64,7 +64,8 @@ def test_models_survive_garbage_and_back_off(client, mock):
     resp = client.get("/v1/models")
     assert resp.status_code == 200
     ids = [m["id"] for m in resp.json()["data"]]
-    assert "openai/gpt-5-nano" in ids and "local/qwen3-8b" in ids
+    assert "openai/gpt-5-nano" in ids
+    assert "local/qwen3-8b" in ids
     client.get("/v1/models")
     assert gemini.call_count == 1  # failed provider is not retried immediately
 
@@ -72,7 +73,8 @@ def test_models_survive_garbage_and_back_off(client, mock):
 def test_request_timeout_keeps_short_connect_timeout():
     provider = OpenAICompatProvider(ProviderConfig(name="p", kind="openai", base_url=OPENAI, timeout=120))
     timeout = provider.timeout()
-    assert timeout.connect == 10.0 and timeout.read == 120
+    assert timeout.connect == 10.0
+    assert timeout.read == 120
 
 
 # -- security and HTTP behaviour --------------------------------------------------------------
@@ -137,8 +139,9 @@ def write(tmp_path, text):
     ],
 )
 def test_config_type_errors(tmp_path, text):
+    path = write(tmp_path, text)
     with pytest.raises(ConfigError):
-        load_config(write(tmp_path, text))
+        load_config(path)
 
 
 def test_empty_providers_table_enables_nothing(tmp_path, monkeypatch):
@@ -204,7 +207,8 @@ def test_stream_error_marks_not_completed():
             {"type": "error", "error": {"type": "overloaded_error", "message": "x"}},
         ]
     )
-    assert translator.finished and not translator.completed
+    assert translator.finished
+    assert not translator.completed
 
 
 def test_failed_stream_is_not_cached(client, mock):
