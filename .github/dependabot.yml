@@ -1,0 +1,32 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      # Majors stay out of the group and get one PR each, so a breaking major can't block the rest.
+      github-actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: ci
+
+  # lockfile-only: Dependabot updates uv.lock (Ruff included) but leaves the >= bounds in pyproject.toml alone,
+  # so the declared minimum versions keep meaning "oldest supported".
+  - package-ecosystem: uv
+    directory: /
+    versioning-strategy: lockfile-only
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      # Majors stay out of the group and get one PR each, so a breaking major can't block the rest.
+      python-packages:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: deps

@@ -1,0 +1,14 @@
+{
+  "usage": "Code Health rules for this repository. Tests: pytest passes fixtures (client, mock, env, monkeypatch, tmp_path, ...) and parametrize values as function arguments, so a test's argument count says nothing about its design; tests/ allows up to 8. Everything else keeps CodeScene's defaults.",
+  "rule_sets": [
+    {
+      "matching_content_path": "tests/**",
+      "thresholds": [
+        {
+          "name": "function_max_arguments",
+          "value": 8
+        }
+      ]
+    }
+  ]
+}

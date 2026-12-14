@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Ruff and lockfile
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Checksum-verified uv; Dependabot updates the action but not `version`: keep it in step with your local uv
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.13.10"
+          python-version: "3.14"
+          enable-cache: false
+
+      - name: Check uv.lock is up to date
+        run: |
+          uv lock --check || {
+            echo "::error file=uv.lock::uv.lock is out of date; run uv lock"
+            exit 1
+          }
+
+      # Ruff from uv.lock (hash-checked), so Dependabot's lock updates also move the Ruff version
+      - name: Install dev tools
+        run: uv sync --locked --no-build --only-dev
+
+      - name: Lint
+        run: uv run --no-sync ruff check --output-format=github .
+
+      - name: Check formatting
+        run: uv run --no-sync ruff format --check --diff .
+
+  test:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every version requires-python allows
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.13.10"
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      # Hashes from uv.lock are checked; --no-build: every locked dependency needs wheels for all matrix versions
+      - name: Install dependencies
+        run: uv sync --locked --no-build
+
+      # Upstream APIs are faked with respx, so the tests need no API keys
+      - name: Run tests with coverage
+        run: uv run --no-sync coverage run -m pytest
+
+      - name: Write coverage report
+        if: matrix.python-version == '3.14'
+        run: uv run --no-sync coverage xml
+
+      - name: Upload coverage report
+        if: matrix.python-version == '3.14'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage.xml
+          retention-days: 7
+
+  sonarqube:
+    name: SonarQube Cloud
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # `if:` can't read secrets, so the scan steps check this env var instead. It is empty on
+    # fork PRs (no secrets) and wherever the secret is missing; Dependabot-triggered runs read
+    # Dependabot secrets, so SONAR_TOKEN is stored there too.
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - name: Report missing token
+        if: env.SONAR_TOKEN == ''
+        run: echo "::warning::SONAR_TOKEN is not available to this run (fork PR or unset secret); skipping the SonarQube scan."
+
+      - if: env.SONAR_TOKEN != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history for blame and new-code detection
+          persist-credentials: false
+
+      - name: Download coverage report
+        if: env.SONAR_TOKEN != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage
+
+      - name: SonarQube Scan
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
