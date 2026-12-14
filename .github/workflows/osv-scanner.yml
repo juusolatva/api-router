@@ -28,6 +28,10 @@ jobs:
     if: ${{ github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
     with:
+      # SARIF upload needs GitHub code scanning, which this private repository doesn't have. Set the
+      # OSV_UPLOAD_SARIF repository variable to 'true' once it does; until then results stay in the job
+      # log and vulnerabilities still fail the run.
+      upload-sarif: ${{ vars.OSV_UPLOAD_SARIF == 'true' }}
       scan-args: |-
         --no-resolve
         -r
@@ -41,8 +45,8 @@ jobs:
     if: ${{ github.event_name == 'pull_request' }}
     uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
     with:
-      # Fork PRs get a read-only token, so only same-repository PRs upload SARIF.
-      upload-sarif: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+      # Fork PRs get a read-only token, so only same-repository PRs upload SARIF (and only with OSV_UPLOAD_SARIF).
+      upload-sarif: ${{ vars.OSV_UPLOAD_SARIF == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
       scan-args: |-
         --no-resolve
         -r

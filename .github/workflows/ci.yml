@@ -16,15 +16,40 @@ concurrency:
 
 jobs:
   lint:
-    name: Ruff and lockfile
+    name: Ruff
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # Checksum-verified uv; Dependabot updates the action but not `version`: keep it in step with your local uv
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.13.10"
+          python-version: "3.14"
+          enable-cache: false
+
+      # Ruff from uv.lock (hash-checked), so Dependabot's lock updates also move the Ruff version
+      - name: Install Ruff
+        run: uv sync --locked --no-build --only-dev
+
+      - name: Lint
+        run: uv run --no-sync ruff check --output-format=github .
+
+      - name: Check formatting
+        run: uv run --no-sync ruff format --check --diff .
+
+  lock:
+    name: Lockfile
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: "0.13.10"
@@ -38,20 +63,10 @@ jobs:
             exit 1
           }
 
-      # Ruff from uv.lock (hash-checked), so Dependabot's lock updates also move the Ruff version
-      - name: Install dev tools
-        run: uv sync --locked --no-build --only-dev
-
-      - name: Lint
-        run: uv run --no-sync ruff check --output-format=github .
-
-      - name: Check formatting
-        run: uv run --no-sync ruff format --check --diff .
-
   test:
     name: Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -93,7 +108,7 @@ jobs:
     name: SonarQube Cloud
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     # `if:` can't read secrets, so the scan steps check this env var instead. It is empty on
     # fork PRs (no secrets) and wherever the secret is missing; Dependabot-triggered runs read
     # Dependabot secrets, so SONAR_TOKEN is stored there too.

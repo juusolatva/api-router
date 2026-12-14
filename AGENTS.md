@@ -54,7 +54,9 @@ The other checks:
 - **CodeScene** (`.codescene/code-health-rules.json`): default rules except that tests may take up to 8 arguments
   (pytest fixtures).
 - **OSV-Scanner** (`.github/workflows/osv-scanner.yml`) scans dependencies on pushes to `main`, pull requests and
-  weekly. Dependabot (`.github/dependabot.yml`) updates `uv.lock` and the pinned actions.
+  weekly; findings fail the run and appear in its log. Uploading them to GitHub code scanning needs code scanning
+  enabled and the `OSV_UPLOAD_SARIF` repository variable set to `true`. Dependabot (`.github/dependabot.yml`)
+  updates `uv.lock` and the pinned actions.
 
 Formatting-only commits go in `.git-blame-ignore-revs`.
 
@@ -77,5 +79,5 @@ need credentials.
 - [ ] **CodeScene:** add the repository as a project in CodeScene Cloud.
 - [ ] **Gemini Code Assist** and **Sourcery:** enable both GitHub apps for this repository (if they are installed
   for selected repositories only, add `api-router`).
-- [ ] **Branch protection** on `main` once CI runs: require the Ruff, test and SonarQube checks, plus OSV-Scanner's
+- [ ] **Branch protection** on `main`: require the Ruff, Lockfile, test and SonarQube checks, plus OSV-Scanner's
   `scan-pr` and `Guard OSV result files`.
