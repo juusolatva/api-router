@@ -41,8 +41,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"api-router: {exc}", file=sys.stderr)
         return 2
 
-    host = args.host or config.server.host
-    port = args.port or config.server.port
+    host = args.host if args.host is not None else config.server.host
+    # `is not None`, not `or`: --port 0 asks for any free port and must reach uvicorn.
+    port = args.port if args.port is not None else config.server.port
     config.server.host = host
     if host not in ("127.0.0.1", "localhost", "::1") and not config.server.api_key:
         logging.getLogger("api_router").warning(

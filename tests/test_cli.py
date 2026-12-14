@@ -73,6 +73,13 @@ def test_host_and_port_options_override_config(served, tmp_path):
     assert router_config(call).server.host == "::1"
 
 
+def test_port_zero_is_passed_through(served, tmp_path):
+    """--port 0 asks the OS for a free port; it must not fall back to the configured port."""
+    config = write_config(tmp_path / "c.toml", 4001)
+    assert cli.main(["--config", str(config), "--port", "0"]) == 0
+    assert served[0]["port"] == 0
+
+
 @pytest.mark.parametrize("source", ["option", "env"])
 def test_missing_config_file_exits_2(served, tmp_path, monkeypatch, capsys, source):
     missing = tmp_path / "nope.toml"
