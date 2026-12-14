@@ -79,7 +79,7 @@ class Router:
             {"id": alias, "object": "model", "created": 0, "owned_by": target.partition("/")[0] or "router"}
             for alias, target in self.config.aliases.items()
         ]
-        for provider, ids in zip(providers, results):
+        for provider, ids in zip(providers, results, strict=True):
             data.extend(
                 {"id": f"{provider.name}/{model_id}", "object": "model", "created": 0, "owned_by": provider.name}
                 for model_id in ids

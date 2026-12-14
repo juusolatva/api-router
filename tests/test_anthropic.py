@@ -5,6 +5,7 @@ import pytest
 from api_router.config import ProviderConfig
 from api_router.errors import RouterError
 from api_router.providers.anthropic import TurnCache, build_request
+
 from conftest import ANTHROPIC
 
 URL = f"{ANTHROPIC}/messages"
@@ -364,13 +365,12 @@ def test_stream_exposes_thinking_when_enabled(env, tmp_path, mock):
     expose_thinking = true
     """
     mock.post(URL).respond(content=STREAM, headers={"content-type": "text/event-stream"})
-    with make_client(tmp_path, config) as c:
-        with c.stream(
-            "POST",
-            "/v1/chat/completions",
-            json={"model": "anthropic/claude-haiku-5-5", "messages": [{"role": "user", "content": "x"}], "stream": True},
-        ) as resp:
-            events = chunks(resp)
+    with make_client(tmp_path, config) as c, c.stream(
+        "POST",
+        "/v1/chat/completions",
+        json={"model": "anthropic/claude-haiku-5-5", "messages": [{"role": "user", "content": "x"}], "stream": True},
+    ) as resp:
+        events = chunks(resp)
     deltas = [e["choices"][0]["delta"] for e in events[:-1] if e["choices"]]
     assert [d["reasoning_content"] for d in deltas if "reasoning_content" in d] == ["hmm"]
     # no usage chunk without stream_options.include_usage

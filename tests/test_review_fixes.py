@@ -12,6 +12,7 @@ from api_router.errors import RouterError
 from api_router.providers.anthropic import StreamTranslator, TurnCache, build_request
 from api_router.providers.base import iter_sse_data
 from api_router.providers.openai_compat import OpenAICompatProvider
+
 from conftest import ANTHROPIC, GEMINI, MISTRAL, OPENAI, make_client
 
 CFG = ProviderConfig(name="anthropic", kind="anthropic", base_url=ANTHROPIC, api_key="k")
