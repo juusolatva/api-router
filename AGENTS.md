@@ -55,8 +55,9 @@ The other checks:
 - **CodeScene** (`.codescene/code-health-rules.json`): default rules except that tests may take up to 8 arguments
   (pytest fixtures).
 - **OSV-Scanner** (`.github/workflows/osv-scanner.yml`) scans dependencies on pushes to `main`, pull requests and
-  weekly; findings fail the run and appear in its log. Uploading them to GitHub code scanning needs code scanning
-  enabled and the `OSV_UPLOAD_SARIF` repository variable set to `true`. Dependabot (`.github/dependabot.yml`)
+  weekly; findings fail the run and appear in its log. While the `OSV_UPLOAD_SARIF` repository variable is `true`
+  (it is), scans of `main` and of same-repository pull requests also upload them to GitHub code scanning; fork pull
+  requests get a read-only token, so their findings stay in the job log. Dependabot (`.github/dependabot.yml`)
   updates `uv.lock` and the pinned actions.
 
 Formatting-only commits go in `.git-blame-ignore-revs`.

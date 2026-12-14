@@ -129,3 +129,7 @@ uv run pytest
 
 Tests fake every upstream API with `respx`, so they need no keys and cost nothing. CI runs the same checks on
 Python 3.11 to 3.14.
+
+## License
+
+[MIT](LICENSE)

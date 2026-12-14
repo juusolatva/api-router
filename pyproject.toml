@@ -3,6 +3,8 @@ name = "api-router"
 version = "0.1.0"
 description = "Local OpenAI-compatible router over Mistral, Gemini, OpenAI and Anthropic APIs"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
