@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,10 +24,6 @@ KIND_DEFAULTS: dict[str, dict[str, str]] = {
     "anthropic": {"base_url": "https://api.anthropic.com/v1", "api_key_env": "ANTHROPIC_API_KEY"},
     "openai_compatible": {},
 }
-
-# What an environment variable name conventionally looks like. Provider API keys never match (they contain
-# lowercase letters), so a value that doesn't is not echoed to the log: it may be the key itself.
-ENV_VAR_NAME = re.compile(r"[A-Z_][A-Z0-9_]*")
 
 # Used when no config file exists: one provider per kind, named after the kind.
 DEFAULT_PROVIDERS = ("mistral", "gemini", "openai", "anthropic")
@@ -138,14 +133,25 @@ def _table(where: str, value) -> dict:
     return value
 
 
-def _warn_missing_key(provider: str, api_key_env: object) -> None:
-    if isinstance(api_key_env, str) and ENV_VAR_NAME.fullmatch(api_key_env):
-        log.warning("provider %r disabled: environment variable %s is not set", provider, api_key_env)
+def _key_env_setting(name: str, raw: dict, default: str | None) -> str | None:
+    value = raw.get("api_key_env", default)
+    if value is not None and not isinstance(value, str):
+        raise ConfigError(f"providers.{name}.api_key_env must be a string (the name of an environment variable)")
+    return value
+
+
+def _warn_missing_key(provider: str, api_key_env: str | None, default: str | None) -> None:
+    """Warn that a provider has no API key without ever logging a configured api_key_env value.
+
+    Only the kind's built-in variable name (a constant) is named: a configured value may be the key itself,
+    pasted into api_key_env by mistake.
+    """
+    if default is not None and api_key_env == default:
+        log.warning("provider %r disabled: environment variable %s is not set", provider, default)
     else:
         log.warning(
-            "provider %r disabled: the environment variable named by providers.%s.api_key_env is not set "
+            "provider %r disabled: the environment variable named by its api_key_env setting is not set "
             "(api_key_env holds the variable's name, not the key)",
-            provider,
             provider,
         )
 
@@ -161,10 +167,11 @@ def _build_provider(name: str, raw: dict) -> ProviderConfig | None:
     if not base_url:
         raise ConfigError(f"provider {name!r}: base_url is required for kind {kind!r}")
 
-    api_key_env = raw.get("api_key_env", defaults.get("api_key_env"))
+    default_key_env = defaults.get("api_key_env")
+    api_key_env = _key_env_setting(name, raw, default_key_env)
     api_key = _env(api_key_env)
     if api_key is None and kind != "openai_compatible":
-        _warn_missing_key(name, api_key_env)
+        _warn_missing_key(name, api_key_env, default_key_env)
         return None
 
     if raw.get("enabled", True) is False:
