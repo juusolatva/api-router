@@ -1,4 +1,5 @@
 import json
+import logging
 
 import httpx
 
@@ -117,3 +118,14 @@ def test_unsupported_endpoint(client):
     resp = client.post("/v1/responses", json={})
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "unsupported_endpoint"
+
+
+def test_client_model_name_cannot_forge_log_lines(client, mock, caplog):
+    mock.post(f"{OPENAI}/chat/completions").respond(json={"choices": []})
+    # CR/LF would start a fake log entry; ESC [2J would clear an operator's terminal.
+    model = "openai/gpt\x1b[2J\r\nINFO api_router: forged\u2028entry"
+    with caplog.at_level(logging.INFO, logger="api_router"):
+        client.post("/v1/chat/completions", json={"model": model, "messages": []})
+    chat_lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("chat ")]
+    escaped = "openai/gpt\\x1b[2J\\r\\nINFO api_router: forged\\u2028entry"
+    assert chat_lines == [f"chat {escaped} -> {escaped}"]
