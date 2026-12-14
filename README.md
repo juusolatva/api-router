@@ -122,7 +122,10 @@ The router spends your API credits, so it only listens on `127.0.0.1` by default
 ## Development
 
 ```bash
+uv run ruff check .
+uv run ruff format --check .
 uv run pytest
 ```
 
-Tests fake every upstream API with `respx`, so they need no keys and cost nothing.
+Tests fake every upstream API with `respx`, so they need no keys and cost nothing. CI runs the same checks on
+Python 3.11 to 3.14.
