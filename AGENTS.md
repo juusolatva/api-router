@@ -50,7 +50,7 @@ report`.
 The other checks:
 
 - **SonarQube Cloud** (`sonar-project.properties`): project `juusolatva_api-router`, analysed by the `sonarqube` CI
-  job. Sonar's limit for cognitive complexity is 15 per function.
+  job (automatic analysis is off, so only CI analyses). Sonar's limit for cognitive complexity is 15 per function.
 - **CodeScene** (`.codescene/code-health-rules.json`): default rules except that tests may take up to 8 arguments
   (pytest fixtures).
 - **OSV-Scanner** (`.github/workflows/osv-scanner.yml`) scans dependencies on pushes to `main`, pull requests and
@@ -62,22 +62,10 @@ Formatting-only commits go in `.git-blame-ignore-revs`.
 
 ## Backlog
 
-Status as of 2026-12-14: CI, ruff, coverage, OSV-Scanner and Dependabot are set up; 82 tests pass on Python 3.11 to
-3.14 with 89% line and branch coverage. Items marked **(manual)** need the maintainer: they happen in a web UI or
-need credentials.
-
-### Code
+Status as of 2026-12-14: CI runs ruff, the lockfile check, the tests on Python 3.11 to 3.14 (82 tests, 89% line and
+branch coverage) and the SonarQube Cloud scan; OSV-Scanner, Dependabot, CodeScene, Gemini Code Assist and Sourcery
+are set up. Changes go through pull requests. `main` has no required status checks, by choice.
 
 - [ ] **CLI coverage.** `__main__.py` is untested (0%). Test `main()` with `uvicorn.run` patched out: the config file
   lookup order (`--config`, `API_ROUTER_CONFIG`, `./config.toml`), the exit code 2 paths and the warning for a
   non-loopback host without `ROUTER_API_KEY`.
-
-### Services (manual)
-
-- [ ] **SonarQube Cloud:** turn off automatic analysis (Administration > Analysis Method), or the CI scan fails, and
-  add `SONAR_TOKEN` as both a repository secret and a Dependabot secret.
-- [ ] **CodeScene:** add the repository as a project in CodeScene Cloud.
-- [ ] **Gemini Code Assist** and **Sourcery:** enable both GitHub apps for this repository (if they are installed
-  for selected repositories only, add `api-router`).
-- [ ] **Branch protection** on `main`: require the Ruff, Lockfile, test and SonarQube checks, plus OSV-Scanner's
-  `scan-pr` and `Guard OSV result files`.
