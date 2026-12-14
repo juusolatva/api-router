@@ -87,6 +87,12 @@ class Router:
         return data
 
 
+def _for_log(value: object) -> str:
+    """A client-supplied value made safe for a one-line log entry: CR and LF are escaped, so the value can't
+    forge extra log lines (log injection)."""
+    return str(value).replace("\r", "\\r").replace("\n", "\\n")
+
+
 def _allowed_hosts(config: Config) -> set[str]:
     allowed = set(config.server.allowed_hosts)
     if not allowed and config.server.host in LOOPBACK_HOSTS:
@@ -206,9 +212,9 @@ def create_app(config: Config) -> FastAPI:
         provider, upstream_model = router.resolve(body.get("model"))
         log.info(
             "chat %s -> %s/%s%s",
-            body.get("model"),
+            _for_log(body.get("model")),
             provider.name,
-            upstream_model,
+            _for_log(upstream_model),
             " (stream)" if body.get("stream") else "",
         )
         return await provider.chat(request.app.state.client, body, upstream_model, body["model"])
