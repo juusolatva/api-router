@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +25,10 @@ KIND_DEFAULTS: dict[str, dict[str, str]] = {
     "anthropic": {"base_url": "https://api.anthropic.com/v1", "api_key_env": "ANTHROPIC_API_KEY"},
     "openai_compatible": {},
 }
+
+# What an environment variable name conventionally looks like. Provider API keys never match (they contain
+# lowercase letters), so a value that doesn't is not echoed to the log: it may be the key itself.
+ENV_VAR_NAME = re.compile(r"[A-Z_][A-Z0-9_]*")
 
 # Used when no config file exists: one provider per kind, named after the kind.
 DEFAULT_PROVIDERS = ("mistral", "gemini", "openai", "anthropic")
@@ -133,6 +138,18 @@ def _table(where: str, value) -> dict:
     return value
 
 
+def _warn_missing_key(provider: str, api_key_env: object) -> None:
+    if isinstance(api_key_env, str) and ENV_VAR_NAME.fullmatch(api_key_env):
+        log.warning("provider %r disabled: environment variable %s is not set", provider, api_key_env)
+    else:
+        log.warning(
+            "provider %r disabled: the environment variable named by providers.%s.api_key_env is not set "
+            "(api_key_env holds the variable's name, not the key)",
+            provider,
+            provider,
+        )
+
+
 def _build_provider(name: str, raw: dict) -> ProviderConfig | None:
     if "/" in name:
         raise ConfigError(f"provider name {name!r} must not contain '/'")
@@ -147,7 +164,7 @@ def _build_provider(name: str, raw: dict) -> ProviderConfig | None:
     api_key_env = raw.get("api_key_env", defaults.get("api_key_env"))
     api_key = _env(api_key_env)
     if api_key is None and kind != "openai_compatible":
-        log.warning("provider %r disabled: environment variable %s is not set", name, api_key_env)
+        _warn_missing_key(name, api_key_env)
         return None
 
     if raw.get("enabled", True) is False:
