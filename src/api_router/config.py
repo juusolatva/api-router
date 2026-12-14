@@ -133,6 +133,29 @@ def _table(where: str, value) -> dict:
     return value
 
 
+def _key_env_setting(name: str, raw: dict, default: str | None) -> str | None:
+    value = raw.get("api_key_env", default)
+    if value is not None and not isinstance(value, str):
+        raise ConfigError(f"providers.{name}.api_key_env must be a string (the name of an environment variable)")
+    return value
+
+
+def _warn_missing_key(provider: str, api_key_env: str | None, default: str | None) -> None:
+    """Warn that a provider has no API key without ever logging a configured api_key_env value.
+
+    Only the kind's built-in variable name (a constant) is named: a configured value may be the key itself,
+    pasted into api_key_env by mistake.
+    """
+    if default is not None and api_key_env == default:
+        log.warning("provider %r disabled: environment variable %s is not set", provider, default)
+    else:
+        log.warning(
+            "provider %r disabled: the environment variable named by its api_key_env setting is not set "
+            "(api_key_env holds the variable's name, not the key)",
+            provider,
+        )
+
+
 def _build_provider(name: str, raw: dict) -> ProviderConfig | None:
     if "/" in name:
         raise ConfigError(f"provider name {name!r} must not contain '/'")
@@ -144,10 +167,11 @@ def _build_provider(name: str, raw: dict) -> ProviderConfig | None:
     if not base_url:
         raise ConfigError(f"provider {name!r}: base_url is required for kind {kind!r}")
 
-    api_key_env = raw.get("api_key_env", defaults.get("api_key_env"))
+    default_key_env = defaults.get("api_key_env")
+    api_key_env = _key_env_setting(name, raw, default_key_env)
     api_key = _env(api_key_env)
     if api_key is None and kind != "openai_compatible":
-        log.warning("provider %r disabled: environment variable %s is not set", name, api_key_env)
+        _warn_missing_key(name, api_key_env, default_key_env)
         return None
 
     if raw.get("enabled", True) is False:
