@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -87,10 +88,18 @@ class Router:
         return data
 
 
+# C0 and C1 control characters, DEL and the Unicode line/paragraph separators.
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
 def _for_log(value: object) -> str:
-    """A client-supplied value made safe for a one-line log entry: CR and LF are escaped, so the value can't
-    forge extra log lines (log injection)."""
-    return str(value).replace("\r", "\\r").replace("\n", "\\n")
+    """A client-supplied value made safe for a one-line log entry (log injection).
+
+    CR and LF are escaped so the value can't forge extra log lines, and other control characters (such as ESC,
+    which starts terminal escape sequences) are written as Python escapes, e.g. \\x1b.
+    """
+    text = str(value).replace("\r", "\\r").replace("\n", "\\n")
+    return _CONTROL_CHARS.sub(lambda m: m.group().encode("unicode_escape").decode("ascii"), text)
 
 
 def _allowed_hosts(config: Config) -> set[str]:
