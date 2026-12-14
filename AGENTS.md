@@ -23,7 +23,7 @@ credentials.
 
 - [ ] **Ruff.** Add `ruff` to the `dev` dependency group and a `[tool.ruff]` section matching the other
   repositories: `line-length = 120`, lint `select = ["E", "F", "W", "I", "B", "UP", "SIM"]`, `ignore = ["E501"]`.
-  With those rules ruff currently reports 7 issues (4 × I001 unsorted imports, SIM102, SIM117, B905
+  With those rules ruff currently reports 6 issues (4 × I001 unsorted imports, SIM117, B905
   `zip()` without `strict=`) and would reformat 8 files. Commit the reformatting on its own and list that commit in
   a `.git-blame-ignore-revs` file.
 - [ ] **Coverage.** Add `coverage` to the `dev` group and a `[tool.coverage.run]` section (`source` limited to

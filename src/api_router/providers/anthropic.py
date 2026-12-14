@@ -8,6 +8,8 @@ import logging
 import time
 import uuid
 from collections import OrderedDict
+from collections.abc import AsyncIterator, Callable
+from typing import ClassVar
 
 import httpx
 from fastapi.responses import JSONResponse, Response
@@ -110,29 +112,52 @@ def _parse_data_uri(url: str) -> tuple[str, str]:
     return media_type, data
 
 
+def _base64_source(data_uri: str) -> dict:
+    media_type, data = _parse_data_uri(data_uri)
+    return {"type": "base64", "media_type": media_type, "data": data}
+
+
+def _text_block(text) -> dict | None:
+    return {"type": "text", "text": text} if text else None
+
+
+def _image_block(image) -> dict:
+    url = image.get("url") if isinstance(image, dict) else image
+    if not isinstance(url, str) or not url:
+        raise RouterError(400, "image_url part is missing its url", param="messages")
+    if url.startswith(DATA_URI_PREFIX):
+        return {"type": "image", "source": _base64_source(url)}
+    return {"type": "image", "source": {"type": "url", "url": url}}
+
+
+def _file_block(file) -> dict:
+    file_data = file.get("file_data") if isinstance(file, dict) else None
+    if isinstance(file_data, str) and file_data.startswith(DATA_URI_PREFIX):
+        source = _base64_source(file_data)
+        if source["media_type"] == "application/pdf":
+            return {"type": "document", "source": source}
+    raise RouterError(400, "only base64 PDF file parts are supported for Anthropic models", param="messages")
+
+
 def _part_to_block(part: dict) -> dict | None:
     ptype = part.get("type")
-    if ptype in ("text", "input_text", "refusal"):
-        text = part.get("text") if ptype != "refusal" else part.get("refusal")
-        return {"type": "text", "text": text} if text else None
+    if ptype in ("text", "input_text"):
+        return _text_block(part.get("text"))
+    if ptype == "refusal":
+        return _text_block(part.get("refusal"))
     if ptype == "image_url":
-        image = part.get("image_url")
-        url = image.get("url") if isinstance(image, dict) else image
-        if not isinstance(url, str) or not url:
-            raise RouterError(400, "image_url part is missing its url", param="messages")
-        if url.startswith(DATA_URI_PREFIX):
-            media_type, data = _parse_data_uri(url)
-            return {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}}
-        return {"type": "image", "source": {"type": "url", "url": url}}
+        return _image_block(part.get("image_url"))
     if ptype == "file":
-        file = part.get("file") or {}
-        file_data = file.get("file_data")
-        if isinstance(file_data, str) and file_data.startswith(DATA_URI_PREFIX):
-            media_type, data = _parse_data_uri(file_data)
-            if media_type == "application/pdf":
-                return {"type": "document", "source": {"type": "base64", "media_type": media_type, "data": data}}
-        raise RouterError(400, "only base64 PDF file parts are supported for Anthropic models", param="messages")
+        return _file_block(part.get("file"))
     raise RouterError(400, f"content part type {ptype!r} is not supported for Anthropic models", param="messages")
+
+
+def _as_part(part) -> dict:
+    if isinstance(part, str):
+        return {"type": "text", "text": part}
+    if not isinstance(part, dict):
+        raise RouterError(400, "each content part must be an object", param="messages")
+    return part
 
 
 def _content_blocks(content) -> list[dict]:
@@ -140,18 +165,10 @@ def _content_blocks(content) -> list[dict]:
         return []
     if isinstance(content, str):
         return [{"type": "text", "text": content}] if content else []
-    if isinstance(content, list):
-        blocks = []
-        for part in content:
-            if isinstance(part, str):
-                part = {"type": "text", "text": part}
-            if not isinstance(part, dict):
-                raise RouterError(400, "each content part must be an object", param="messages")
-            block = _part_to_block(part)
-            if block is not None:
-                blocks.append(block)
-        return blocks
-    raise RouterError(400, "message content must be a string or a list of parts", param="messages")
+    if not isinstance(content, list):
+        raise RouterError(400, "message content must be a string or a list of parts", param="messages")
+    blocks = (_part_to_block(_as_part(part)) for part in content)
+    return [block for block in blocks if block is not None]
 
 
 def _text_of(content) -> str:
@@ -223,96 +240,143 @@ def _tool_result_block(msg: dict) -> dict:
     return {"type": "tool_result", "tool_use_id": tool_call_id, "content": result}
 
 
+def _message_turn(msg: dict, cache: TurnCache) -> tuple[str, list[dict]]:
+    """(Anthropic role, content blocks) for a user, assistant or tool message."""
+    role = msg.get("role")
+    if role == "user":
+        return "user", _content_blocks(msg.get("content"))
+    if role == "assistant":
+        return "assistant", _assistant_blocks(msg, cache)
+    if role == "tool":
+        return "user", [_tool_result_block(msg)]
+    raise RouterError(400, f"unsupported message role {role!r}", param="messages")
+
+
+def _append_turn(turns: list[tuple[str, list[dict]]], role: str, blocks: list[dict]) -> None:
+    if not blocks:
+        return
+    # The Messages API wants alternating roles: merge consecutive same-role turns.
+    if turns and turns[-1][0] == role:
+        turns[-1][1].extend(blocks)
+    else:
+        turns.append((role, blocks))
+
+
+def _tool_results_first(blocks: list[dict]) -> list[dict]:
+    # tool_result blocks must come before any other content in a user turn.
+    return [b for b in blocks if b["type"] == "tool_result"] + [b for b in blocks if b["type"] != "tool_result"]
+
+
 def translate_messages(messages: object, cache: TurnCache) -> tuple[str, list[dict]]:
     if not isinstance(messages, list) or not messages:
         raise RouterError(400, "messages must be a non-empty list", param="messages")
 
     system_parts: list[str] = []
     turns: list[tuple[str, list[dict]]] = []
-
     for msg in messages:
         if not isinstance(msg, dict):
             raise RouterError(400, "each message must be an object", param="messages")
-        role = msg.get("role")
-        if role in ("system", "developer"):
-            text = _text_of(msg.get("content"))
-            if text:
-                system_parts.append(text)
-            continue
-        if role == "user":
-            role_out, blocks = "user", _content_blocks(msg.get("content"))
-        elif role == "assistant":
-            role_out, blocks = "assistant", _assistant_blocks(msg, cache)
-        elif role == "tool":
-            role_out, blocks = "user", [_tool_result_block(msg)]
+        if msg.get("role") in ("system", "developer"):
+            system_parts.append(_text_of(msg.get("content")))
         else:
-            raise RouterError(400, f"unsupported message role {role!r}", param="messages")
-        if not blocks:
-            continue
-        # The Messages API wants alternating roles: merge consecutive same-role turns.
-        if turns and turns[-1][0] == role_out:
-            turns[-1][1].extend(blocks)
-        else:
-            turns.append((role_out, blocks))
+            _append_turn(turns, *_message_turn(msg, cache))
 
     if not turns:
         raise RouterError(400, "messages must contain at least one non-empty user or assistant message", param="messages")
 
-    out = []
-    for role, blocks in turns:
-        if role == "user":
-            # tool_result blocks must come before any other content in a user turn.
-            blocks = [b for b in blocks if b["type"] == "tool_result"] + [b for b in blocks if b["type"] != "tool_result"]
-        out.append({"role": role, "content": blocks})
-    return "\n\n".join(system_parts), out
+    out = [{"role": role, "content": _tool_results_first(blocks) if role == "user" else blocks} for role, blocks in turns]
+    return "\n\n".join(part for part in system_parts if part), out
+
+
+def _translate_tool(tool: object) -> dict:
+    if not isinstance(tool, dict):
+        raise RouterError(400, "each tool must be an object", param="tools")
+    if tool.get("type", "function") != "function":
+        raise RouterError(400, f"tool type {tool.get('type')!r} is not supported", param="tools")
+    fn = tool.get("function") or {}
+    if not fn.get("name"):
+        raise RouterError(400, "tool function is missing its name", param="tools")
+    item = {
+        "name": fn["name"],
+        "input_schema": fn.get("parameters") or {"type": "object", "properties": {}},
+    }
+    if fn.get("description"):
+        item["description"] = fn["description"]
+    if fn.get("strict"):
+        item["strict"] = True
+    return item
+
+
+# OpenAI tool_choice strings -> Anthropic tool_choice types
+TOOL_CHOICE_TYPES = {"auto": "auto", "none": "none", "required": "any"}
+
+
+def _translate_tool_choice(choice: object, serial: bool) -> dict | None:
+    """Anthropic tool_choice, or None to use its default (auto, parallel calls allowed).
+
+    `serial` is true when the client sent parallel_tool_calls=false.
+    """
+    if choice is None:
+        choice = "auto"
+    if isinstance(choice, str) and choice in TOOL_CHOICE_TYPES:
+        tc: dict = {"type": TOOL_CHOICE_TYPES[choice]}
+    elif isinstance(choice, dict) and choice.get("type") == "function":
+        name = (choice.get("function") or {}).get("name")
+        if not name:
+            raise RouterError(400, "tool_choice function is missing its name", param="tool_choice")
+        tc = {"type": "tool", "name": name}
+    else:
+        raise RouterError(400, f"unsupported tool_choice {choice!r}", param="tool_choice")
+    if not serial:
+        return None if tc["type"] == "auto" else tc
+    if tc["type"] != "none":
+        tc["disable_parallel_tool_use"] = True
+    return tc
 
 
 def translate_tools(body: dict) -> dict:
-    out: dict = {}
     tools = body.get("tools")
-    if tools:
-        if not isinstance(tools, list):
-            raise RouterError(400, "tools must be a list", param="tools")
-        converted = []
-        for tool in tools:
-            if not isinstance(tool, dict):
-                raise RouterError(400, "each tool must be an object", param="tools")
-            if tool.get("type", "function") != "function":
-                raise RouterError(400, f"tool type {tool.get('type')!r} is not supported", param="tools")
-            fn = tool.get("function") or {}
-            if not fn.get("name"):
-                raise RouterError(400, "tool function is missing its name", param="tools")
-            item = {
-                "name": fn["name"],
-                "input_schema": fn.get("parameters") or {"type": "object", "properties": {}},
-            }
-            if fn.get("description"):
-                item["description"] = fn["description"]
-            if fn.get("strict"):
-                item["strict"] = True
-            converted.append(item)
-        out["tools"] = converted
-
-        choice = body.get("tool_choice")
-        tc: dict | None = None
-        if choice in (None, "auto"):
-            tc = {"type": "auto"} if body.get("parallel_tool_calls") is False else None
-        elif choice == "none":
-            tc = {"type": "none"}
-        elif choice == "required":
-            tc = {"type": "any"}
-        elif isinstance(choice, dict) and choice.get("type") == "function":
-            name = (choice.get("function") or {}).get("name")
-            if not name:
-                raise RouterError(400, "tool_choice function is missing its name", param="tool_choice")
-            tc = {"type": "tool", "name": name}
-        else:
-            raise RouterError(400, f"unsupported tool_choice {choice!r}", param="tool_choice")
-        if tc is not None:
-            if body.get("parallel_tool_calls") is False and tc["type"] != "none":
-                tc["disable_parallel_tool_use"] = True
-            out["tool_choice"] = tc
+    if not tools:
+        return {}
+    if not isinstance(tools, list):
+        raise RouterError(400, "tools must be a list", param="tools")
+    out: dict = {"tools": [_translate_tool(tool) for tool in tools]}
+    tool_choice = _translate_tool_choice(body.get("tool_choice"), body.get("parallel_tool_calls") is False)
+    if tool_choice is not None:
+        out["tool_choice"] = tool_choice
     return out
+
+
+def _response_format_type(body: dict) -> str | None:
+    response_format = body.get("response_format")
+    return response_format.get("type") if isinstance(response_format, dict) else None
+
+
+def _output_config(body: dict) -> dict:
+    output_config: dict = {}
+    if _response_format_type(body) == "json_schema":
+        json_schema = body["response_format"].get("json_schema")
+        schema = json_schema.get("schema") if isinstance(json_schema, dict) else None
+        if not isinstance(schema, dict):
+            raise RouterError(400, "response_format.json_schema.schema is required", param="response_format")
+        output_config["format"] = {"type": "json_schema", "schema": schema}
+    effort = body.get("reasoning_effort")
+    if effort:
+        output_config["effort"] = EFFORTS.get(effort, effort)
+    return output_config
+
+
+def _system_prompt(system: str, body: dict) -> str:
+    if _response_format_type(body) != "json_object":
+        return system
+    return f"{system}\n\n{JSON_OBJECT_INSTRUCTION}" if system else JSON_OBJECT_INSTRUCTION
+
+
+def _stop_sequences(stop) -> list[str]:
+    if not stop:
+        return []
+    stops = [stop] if isinstance(stop, str) else list(stop)
+    return [s for s in stops if isinstance(s, str) and s.strip()]
 
 
 def build_request(body: dict, upstream_model: str, provider_cfg, cache: TurnCache) -> dict:
@@ -325,32 +389,17 @@ def build_request(body: dict, upstream_model: str, provider_cfg, cache: TurnCach
     max_tokens = body.get("max_completion_tokens") or body.get("max_tokens") or provider_cfg.default_max_tokens
     request: dict = {"model": upstream_model, "max_tokens": int(max_tokens), "messages": messages}
 
-    output_config: dict = {}
-    response_format = body.get("response_format") or {}
-    rf_type = response_format.get("type") if isinstance(response_format, dict) else None
-    if rf_type == "json_schema":
-        schema = (response_format.get("json_schema") or {}).get("schema")
-        if not isinstance(schema, dict):
-            raise RouterError(400, "response_format.json_schema.schema is required", param="response_format")
-        output_config["format"] = {"type": "json_schema", "schema": schema}
-    elif rf_type == "json_object":
-        system = f"{system}\n\n{JSON_OBJECT_INSTRUCTION}" if system else JSON_OBJECT_INSTRUCTION
-
-    effort = body.get("reasoning_effort")
-    if effort:
-        output_config["effort"] = EFFORTS.get(effort, effort)
+    output_config = _output_config(body)
     if output_config:
         request["output_config"] = output_config
 
+    system = _system_prompt(system, body)
     if system:
         request["system"] = system
 
-    stop = body.get("stop")
-    if stop:
-        stops = [stop] if isinstance(stop, str) else list(stop)
-        stops = [s for s in stops if isinstance(s, str) and s.strip()]
-        if stops:
-            request["stop_sequences"] = stops
+    stops = _stop_sequences(body.get("stop"))
+    if stops:
+        request["stop_sequences"] = stops
 
     request.update(translate_tools(body))
 
@@ -467,112 +516,117 @@ class StreamTranslator:
         return blocks
 
     def feed(self, event: dict) -> list[bytes]:
+        """Translate one Anthropic stream event into zero or more OpenAI SSE chunks."""
         etype = event.get("type")
-        out: list[bytes] = []
-
-        if etype == "message_start":
-            message = event.get("message") or {}
-            if message.get("id"):
-                self.id = f"chatcmpl-{message['id']}"
-            self.usage.update(message.get("usage") or {})
-            out.append(self._chunk({"role": "assistant", "content": ""}))
-
-        elif etype == "content_block_start":
-            index = event["index"]
-            block = dict(event.get("content_block") or {})
-            self.blocks[index] = block
-            if block.get("type") == "tool_use":
-                position = len(self.tool_index)
-                self.tool_index[index] = position
-                self.partial_json[index] = ""
-                out.append(
-                    self._chunk(
-                        {
-                            "tool_calls": [
-                                {
-                                    "index": position,
-                                    "id": block.get("id"),
-                                    "type": "function",
-                                    "function": {"name": block.get("name"), "arguments": ""},
-                                }
-                            ]
-                        }
-                    )
-                )
-            elif block.get("type") == "text" and block.get("text"):
-                out.append(self._chunk({"content": block["text"]}))
-
-        elif etype == "content_block_delta":
-            index = event["index"]
-            delta = event.get("delta") or {}
-            dtype = delta.get("type")
-            block = self.blocks.setdefault(index, {})
-            if dtype == "text_delta":
-                text = delta.get("text", "")
-                block["text"] = block.get("text", "") + text
-                if text:
-                    out.append(self._chunk({"content": text}))
-            elif dtype == "input_json_delta":
-                partial = delta.get("partial_json", "")
-                self.partial_json[index] = self.partial_json.get(index, "") + partial
-                if partial and index in self.tool_index:
-                    self.args_sent.add(index)
-                    out.append(
-                        self._chunk({"tool_calls": [{"index": self.tool_index[index], "function": {"arguments": partial}}]})
-                    )
-            elif dtype == "thinking_delta":
-                text = delta.get("thinking", "")
-                block["thinking"] = block.get("thinking", "") + text
-                if text and self.expose_thinking:
-                    out.append(self._chunk({"reasoning_content": text}))
-            elif dtype == "signature_delta":
-                block["signature"] = block.get("signature", "") + delta.get("signature", "")
-            # citations_delta and unknown deltas are not representable; skip.
-
-        elif etype == "content_block_stop":
-            index = event.get("index")
-            if index in self.tool_index and index not in self.args_sent:
-                # OpenAI clients json.loads() the accumulated arguments; never leave them empty.
-                self.args_sent.add(index)
-                start_input = self.blocks.get(index, {}).get("input") or {}
-                arguments = json.dumps(start_input, ensure_ascii=False)
-                out.append(
-                    self._chunk({"tool_calls": [{"index": self.tool_index[index], "function": {"arguments": arguments}}]})
-                )
-
-        elif etype == "message_delta":
-            delta = event.get("delta") or {}
-            if delta.get("stop_reason"):
-                self.stop_reason = delta["stop_reason"]
-            self.usage.update({k: v for k, v in (event.get("usage") or {}).items() if v is not None})
-
-        elif etype == "message_stop":
-            self.finished = True
-            self.completed = True
-            out.append(self._chunk({}, FINISH_REASONS.get(self.stop_reason or "", "stop")))
-            if self.include_usage:
-                out.append(
-                    sse_event(
-                        {
-                            "id": self.id,
-                            "object": "chat.completion.chunk",
-                            "created": self.created,
-                            "model": self.model,
-                            "choices": [],
-                            "usage": openai_usage(self.usage),
-                        }
-                    )
-                )
-            out.append(SSE_DONE)
-
-        elif etype == "error":
-            err = event.get("error") or {}
-            self.finished = True
-            out.append(sse_error(502, f"[anthropic] {err.get('type', 'error')}: {err.get('message', 'stream error')}"))
-            out.append(SSE_DONE)
-
+        handler = self._HANDLERS.get(etype) if isinstance(etype, str) else None
         # ping and unknown events are ignored.
+        return handler(self, event) if handler else []
+
+    def _on_message_start(self, event: dict) -> list[bytes]:
+        message = event.get("message") or {}
+        if message.get("id"):
+            self.id = f"chatcmpl-{message['id']}"
+        self.usage.update(message.get("usage") or {})
+        return [self._chunk({"role": "assistant", "content": ""})]
+
+    def _on_content_block_start(self, event: dict) -> list[bytes]:
+        index = event["index"]
+        block = dict(event.get("content_block") or {})
+        self.blocks[index] = block
+        if block.get("type") == "tool_use":
+            position = len(self.tool_index)
+            self.tool_index[index] = position
+            self.partial_json[index] = ""
+            tool_call = {
+                "index": position,
+                "id": block.get("id"),
+                "type": "function",
+                "function": {"name": block.get("name"), "arguments": ""},
+            }
+            return [self._chunk({"tool_calls": [tool_call]})]
+        if block.get("type") == "text" and block.get("text"):
+            return [self._chunk({"content": block["text"]})]
+        return []
+
+    def _on_content_block_delta(self, event: dict) -> list[bytes]:
+        index = event["index"]
+        delta = event.get("delta") or {}
+        dtype = delta.get("type")
+        block = self.blocks.setdefault(index, {})
+        if dtype == "text_delta":
+            text = delta.get("text", "")
+            block["text"] = block.get("text", "") + text
+            return [self._chunk({"content": text})] if text else []
+        if dtype == "input_json_delta":
+            partial = delta.get("partial_json", "")
+            self.partial_json[index] = self.partial_json.get(index, "") + partial
+            if partial and index in self.tool_index:
+                self.args_sent.add(index)
+                return [self._arguments_chunk(index, partial)]
+            return []
+        if dtype == "thinking_delta":
+            text = delta.get("thinking", "")
+            block["thinking"] = block.get("thinking", "") + text
+            return [self._chunk({"reasoning_content": text})] if text and self.expose_thinking else []
+        if dtype == "signature_delta":
+            block["signature"] = block.get("signature", "") + delta.get("signature", "")
+        # citations_delta and unknown deltas are not representable; skip.
+        return []
+
+    def _on_content_block_stop(self, event: dict) -> list[bytes]:
+        index = event.get("index")
+        if index not in self.tool_index or index in self.args_sent:
+            return []
+        # OpenAI clients json.loads() the accumulated arguments; never leave them empty.
+        self.args_sent.add(index)
+        start_input = self.blocks.get(index, {}).get("input") or {}
+        return [self._arguments_chunk(index, json.dumps(start_input, ensure_ascii=False))]
+
+    def _on_message_delta(self, event: dict) -> list[bytes]:
+        delta = event.get("delta") or {}
+        if delta.get("stop_reason"):
+            self.stop_reason = delta["stop_reason"]
+        self.usage.update({k: v for k, v in (event.get("usage") or {}).items() if v is not None})
+        return []
+
+    def _on_message_stop(self, _event: dict) -> list[bytes]:
+        self.finished = True
+        self.completed = True
+        out = [self._chunk({}, FINISH_REASONS.get(self.stop_reason or "", "stop"))]
+        if self.include_usage:
+            out.append(self._usage_chunk())
+        out.append(SSE_DONE)
         return out
+
+    def _on_error(self, event: dict) -> list[bytes]:
+        err = event.get("error") or {}
+        self.finished = True
+        return [sse_error(502, f"[anthropic] {err.get('type', 'error')}: {err.get('message', 'stream error')}"), SSE_DONE]
+
+    def _arguments_chunk(self, index: int, arguments: str) -> bytes:
+        return self._chunk({"tool_calls": [{"index": self.tool_index[index], "function": {"arguments": arguments}}]})
+
+    def _usage_chunk(self) -> bytes:
+        return sse_event(
+            {
+                "id": self.id,
+                "object": "chat.completion.chunk",
+                "created": self.created,
+                "model": self.model,
+                "choices": [],
+                "usage": openai_usage(self.usage),
+            }
+        )
+
+    _HANDLERS: ClassVar[dict[str, Callable[[StreamTranslator, dict], list[bytes]]]] = {
+        "message_start": _on_message_start,
+        "content_block_start": _on_content_block_start,
+        "content_block_delta": _on_content_block_delta,
+        "content_block_stop": _on_content_block_stop,
+        "message_delta": _on_message_delta,
+        "message_stop": _on_message_stop,
+        "error": _on_error,
+    }
 
 
 # -- provider -----------------------------------------------------------------
@@ -626,29 +680,39 @@ class AnthropicProvider(Provider):
 
         include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
         translator = StreamTranslator(requested_model, expose, include_usage)
+        return streaming_response(self._translate_stream(resp, translator))
 
-        async def translate():
-            try:
-                async for _, data in iter_sse_data(resp):
-                    try:
-                        event = json.loads(data)
-                    except ValueError:
-                        log.warning("[%s] skipping malformed stream event", self.name)
-                        continue
-                    for chunk in translator.feed(event):
-                        yield chunk
-                    if translator.finished:
-                        break
-                if not translator.finished:
-                    yield sse_error(502, f"[{self.name}] stream ended before message_stop")
-                    yield SSE_DONE
-                elif translator.completed and translator.stop_reason == "tool_use":
-                    self.turns.put(translator.final_blocks())
-            except httpx.HTTPError as exc:
-                log.warning("[%s] stream interrupted: %s", self.name, exc)
-                yield sse_error(502, f"[{self.name}] stream interrupted: {type(exc).__name__}")
-                yield SSE_DONE
-            finally:
-                await resp.aclose()
+    async def _translate_stream(self, resp: httpx.Response, translator: StreamTranslator) -> AsyncIterator[bytes]:
+        try:
+            async for _, data in iter_sse_data(resp):
+                for chunk in translator.feed(self._parse_event(data)):
+                    yield chunk
+                if translator.finished:
+                    break
+            for chunk in self._finish_stream(translator):
+                yield chunk
+        except httpx.HTTPError as exc:
+            log.warning("[%s] stream interrupted: %s", self.name, exc)
+            yield sse_error(502, f"[{self.name}] stream interrupted: {type(exc).__name__}")
+            yield SSE_DONE
+        finally:
+            await resp.aclose()
 
-        return streaming_response(translate())
+    def _parse_event(self, data: str) -> dict:
+        """Decode one stream event; malformed events become {} and are skipped by the translator."""
+        try:
+            event = json.loads(data)
+        except ValueError:
+            event = None
+        if not isinstance(event, dict):
+            log.warning("[%s] skipping malformed stream event", self.name)
+            return {}
+        return event
+
+    def _finish_stream(self, translator: StreamTranslator) -> list[bytes]:
+        """Chunks to send after the upstream stream ends; caches completed tool-use turns."""
+        if not translator.finished:
+            return [sse_error(502, f"[{self.name}] stream ended before message_stop"), SSE_DONE]
+        if translator.completed and translator.stop_reason == "tool_use":
+            self.turns.put(translator.final_blocks())
+        return []

@@ -18,6 +18,7 @@ from . import __version__
 from .config import Config
 from .errors import RouterError
 from .providers import Provider, make_provider
+from .providers.base import JSON_MEDIA_TYPE
 
 log = logging.getLogger("api_router")
 
@@ -86,6 +87,57 @@ class Router:
         return data
 
 
+def _allowed_hosts(config: Config) -> set[str]:
+    allowed = set(config.server.allowed_hosts)
+    if not allowed and config.server.host in LOOPBACK_HOSTS:
+        return LOOPBACK_HOSTS
+    return allowed
+
+
+def _check_request(request: Request, allowed_hosts: set[str], api_key: str | None) -> RouterError | None:
+    """The error to refuse a request with, or None if it may proceed."""
+    # DNS-rebinding guard: a web page can make the browser talk to localhost under
+    # its own domain name. Only accept requests addressed to an allowed host name.
+    if not _host_allowed(request.url.hostname, allowed_hosts):
+        return RouterError(403, f"host {request.url.hostname!r} is not allowed (see server.allowed_hosts)")
+    if not request.url.path.startswith("/v1/"):
+        return None
+    # Browsers can send cross-site "simple" POSTs without a CORS preflight, but not
+    # with Content-Type: application/json. Requiring it blocks drive-by requests.
+    if request.method == "POST" and _media_type(request) != JSON_MEDIA_TYPE:
+        return RouterError(415, f"Content-Type must be {JSON_MEDIA_TYPE}")
+    if api_key and not secrets.compare_digest(_client_token(request).encode(), api_key.encode()):
+        return RouterError(401, "invalid or missing API key", code="invalid_api_key")
+    return None
+
+
+def _host_allowed(hostname: str | None, allowed_hosts: set[str]) -> bool:
+    """An empty set or "*" allows any host name."""
+    return not allowed_hosts or "*" in allowed_hosts or hostname in allowed_hosts
+
+
+def _media_type(request: Request) -> str:
+    return request.headers.get("content-type", "").split(";")[0].strip().lower()
+
+
+def _client_token(request: Request) -> str:
+    """API key from `Authorization: Bearer <key>` or, failing that, `x-api-key`."""
+    header = request.headers.get("authorization", "")
+    if header.lower().startswith("bearer "):
+        return header[len("bearer ") :]
+    return request.headers.get("x-api-key", "")
+
+
+async def _read_json(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except ValueError as exc:
+        raise RouterError(400, "request body must be valid JSON") from exc
+    if not isinstance(body, dict):
+        raise RouterError(400, "request body must be a JSON object")
+    return body
+
+
 def create_app(config: Config) -> FastAPI:
     router = Router(config)
 
@@ -106,29 +158,14 @@ def create_app(config: Config) -> FastAPI:
     async def http_error_handler(_request: Request, exc: StarletteHTTPException):
         return RouterError(exc.status_code, str(exc.detail)).response()
 
-    allowed_hosts = set(config.server.allowed_hosts)
-    if not allowed_hosts and config.server.host in LOOPBACK_HOSTS:
-        allowed_hosts = LOOPBACK_HOSTS
+    allowed_hosts = _allowed_hosts(config)
 
     @app.middleware("http")
     async def auth_and_log(request: Request, call_next):
         started = time.monotonic()
-        # DNS-rebinding guard: a web page can make the browser talk to localhost under
-        # its own domain name. Only accept requests addressed to an allowed host name.
-        if allowed_hosts and "*" not in allowed_hosts and request.url.hostname not in allowed_hosts:
-            return RouterError(403, f"host {request.url.hostname!r} is not allowed (see server.allowed_hosts)").response()
-        # Browsers can send cross-site "simple" POSTs without a CORS preflight, but not
-        # with Content-Type: application/json. Requiring it blocks drive-by requests.
-        if request.method == "POST" and request.url.path.startswith("/v1/"):
-            content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
-            if content_type != "application/json":
-                return RouterError(415, "Content-Type must be application/json").response()
-        expected = config.server.api_key
-        if expected and request.url.path.startswith("/v1/"):
-            header = request.headers.get("authorization", "")
-            token = header[7:] if header.lower().startswith("bearer ") else request.headers.get("x-api-key", "")
-            if not secrets.compare_digest(token.encode(), expected.encode()):
-                return RouterError(401, "invalid or missing API key", code="invalid_api_key").response()
+        rejection = _check_request(request, allowed_hosts, config.server.api_key)
+        if rejection is not None:
+            return rejection.response()
         response = await call_next(request)
         log.info(
             "%s %s -> %s (%.0f ms)",
@@ -138,15 +175,6 @@ def create_app(config: Config) -> FastAPI:
             (time.monotonic() - started) * 1000,
         )
         return response
-
-    async def read_json(request: Request) -> dict:
-        try:
-            body = await request.json()
-        except ValueError as exc:
-            raise RouterError(400, "request body must be valid JSON") from exc
-        if not isinstance(body, dict):
-            raise RouterError(400, "request body must be a JSON object")
-        return body
 
     if config.server.cors_origins:
         # Added last so it wraps the auth middleware and answers preflight requests itself.
@@ -174,14 +202,14 @@ def create_app(config: Config) -> FastAPI:
 
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request) -> Response:
-        body = await read_json(request)
+        body = await _read_json(request)
         provider, upstream_model = router.resolve(body.get("model"))
         log.info("chat %s -> %s/%s%s", body.get("model"), provider.name, upstream_model, " (stream)" if body.get("stream") else "")
         return await provider.chat(request.app.state.client, body, upstream_model, body["model"])
 
     @app.post("/v1/embeddings")
     async def embeddings(request: Request) -> Response:
-        body = await read_json(request)
+        body = await _read_json(request)
         provider, upstream_model = router.resolve(body.get("model"))
         return await provider.embeddings(request.app.state.client, body, upstream_model)
 

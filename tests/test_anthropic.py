@@ -148,7 +148,12 @@ def test_tool_choice_variants():
         "type": "tool",
         "name": "f",
     }
+    assert "tool_choice" not in req({**base, "tool_choice": "auto"})
     assert req(base)["tools"][0]["input_schema"] == {"type": "object", "properties": {}}
+    # parallel_tool_calls=false needs an explicit tool_choice, except with "none"
+    serial = {**base, "parallel_tool_calls": False}
+    assert req(serial)["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}
+    assert req({**serial, "tool_choice": "none"})["tool_choice"] == {"type": "none"}
     # tool_choice without tools is dropped
     assert "tool_choice" not in req({"messages": base["messages"], "tool_choice": "required"})
 

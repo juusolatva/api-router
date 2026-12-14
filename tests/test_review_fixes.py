@@ -227,6 +227,26 @@ def test_failed_stream_is_not_cached(client, mock):
     assert provider.turns.get([{"type": "tool_use", "id": "toolu_x", "name": "f", "input": {}}]) is None
 
 
+def test_stream_skips_events_that_are_not_objects(client, mock):
+    body = (
+        'data: {"type":"message_start","message":{"id":"m","usage":{}}}\n\n'
+        "data: [1, 2]\n\n"
+        "data: not json\n\n"
+        'data: {"type":["message_stop"]}\n\n'
+        'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"hi"}}\n\n'
+        'data: {"type":"message_stop"}\n\n'
+    )
+    mock.post(f"{ANTHROPIC}/messages").respond(content=body.encode(), headers={"content-type": "text/event-stream"})
+    with client.stream(
+        "POST", "/v1/chat/completions", json={"model": "claude", "messages": [{"role": "user", "content": "x"}], "stream": True}
+    ) as resp:
+        lines = [line for line in resp.iter_lines() if line]
+    assert lines[-1] == "data: [DONE]"
+    chunks = [json.loads(line[6:]) for line in lines[:-1]]
+    assert [c["choices"][0]["delta"].get("content") for c in chunks] == ["", "hi", None]
+    assert chunks[-1]["choices"][0]["finish_reason"] == "stop"
+
+
 def test_edited_history_is_not_replaced_by_cache():
     cache = TurnCache()
     cache.put(
@@ -259,6 +279,14 @@ def test_edited_history_is_not_replaced_by_cache():
         {"messages": [{"role": "user", "content": "x"}], "tools": {"a": 1}},
         {"messages": [{"role": "user", "content": [5]}]},
         {"messages": [{"role": "assistant", "content": "x", "tool_calls": ["bad"]}]},
+        {"messages": [{"role": "user", "content": [{"type": "file", "file": "x"}]}]},
+        {"messages": [{"role": "user", "content": "x"}], "tools": [{"function": {"name": "f"}}], "tool_choice": "any"},
+        {
+            "messages": [{"role": "user", "content": "x"}],
+            "tools": [{"function": {"name": "f"}}],
+            "tool_choice": {"type": "function", "function": {}},
+        },
+        {"messages": [{"role": "user", "content": "x"}], "response_format": {"type": "json_schema", "json_schema": "s"}},
     ],
 )
 def test_malformed_requests_are_400(body):
