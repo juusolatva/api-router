@@ -57,7 +57,9 @@ def test_max_tokens_and_stop():
     r = req({"messages": [{"role": "user", "content": "x"}], "max_completion_tokens": 77, "stop": ["END", "  "]})
     assert r["max_tokens"] == 77
     assert r["stop_sequences"] == ["END"]
-    assert req({"messages": [{"role": "user", "content": "x"}], "max_tokens": 5, "stop": "X"})["stop_sequences"] == ["X"]
+    assert req({"messages": [{"role": "user", "content": "x"}], "max_tokens": 5, "stop": "X"})["stop_sequences"] == [
+        "X"
+    ]
 
 
 def test_images():
@@ -100,8 +102,16 @@ def test_tools_and_tool_history():
                     "role": "assistant",
                     "content": None,
                     "tool_calls": [
-                        {"id": "call_1", "type": "function", "function": {"name": "weather", "arguments": '{"city":"Paris"}'}},
-                        {"id": "call_2", "type": "function", "function": {"name": "weather", "arguments": '{"city":"Rome"}'}},
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "weather", "arguments": '{"city":"Paris"}'},
+                        },
+                        {
+                            "id": "call_2",
+                            "type": "function",
+                            "function": {"name": "weather", "arguments": '{"city":"Rome"}'},
+                        },
                     ],
                 },
                 {"role": "tool", "tool_call_id": "call_1", "content": "sunny"},
@@ -160,7 +170,12 @@ def test_tool_choice_variants():
 
 
 def test_response_formats_and_effort():
-    schema = {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"], "additionalProperties": False}
+    schema = {
+        "type": "object",
+        "properties": {"a": {"type": "string"}},
+        "required": ["a"],
+        "additionalProperties": False,
+    }
     r = req(
         {
             "messages": [{"role": "user", "content": "x"}],
@@ -296,7 +311,11 @@ STREAM = sse(
     {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Let me "}},
     {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "check."}},
     {"type": "content_block_stop", "index": 1},
-    {"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "toolu_9", "name": "weather", "input": {}}},
+    {
+        "type": "content_block_start",
+        "index": 2,
+        "content_block": {"type": "tool_use", "id": "toolu_9", "name": "weather", "input": {}},
+    },
     {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": '{"city":'}},
     {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": ' "Oslo"}'}},
     {"type": "content_block_stop", "index": 2},
@@ -325,7 +344,12 @@ def test_stream_translation(client, mock):
     assert "".join(d.get("content", "") for d in deltas) == "Let me check."
     assert not any("reasoning_content" in d for d in deltas)
     tool_deltas = [d["tool_calls"][0] for d in deltas if "tool_calls" in d]
-    assert tool_deltas[0] == {"index": 0, "id": "toolu_9", "type": "function", "function": {"name": "weather", "arguments": ""}}
+    assert tool_deltas[0] == {
+        "index": 0,
+        "id": "toolu_9",
+        "type": "function",
+        "function": {"name": "weather", "arguments": ""},
+    }
     assert "".join(t["function"]["arguments"] for t in tool_deltas) == '{"city": "Oslo"}'
     finish = [e["choices"][0]["finish_reason"] for e in events[:-1] if e["choices"]]
     assert finish[-1] == "tool_calls"
@@ -345,7 +369,13 @@ def test_stream_translation(client, mock):
                 {
                     "role": "assistant",
                     "content": "Let me check.",
-                    "tool_calls": [{"id": "toolu_9", "type": "function", "function": {"name": "weather", "arguments": '{"city": "Oslo"}'}}],
+                    "tool_calls": [
+                        {
+                            "id": "toolu_9",
+                            "type": "function",
+                            "function": {"name": "weather", "arguments": '{"city": "Oslo"}'},
+                        }
+                    ],
                 },
                 {"role": "tool", "tool_call_id": "toolu_9", "content": "cold"},
             ],
@@ -365,11 +395,18 @@ def test_stream_exposes_thinking_when_enabled(env, tmp_path, mock):
     expose_thinking = true
     """
     mock.post(URL).respond(content=STREAM, headers={"content-type": "text/event-stream"})
-    with make_client(tmp_path, config) as c, c.stream(
-        "POST",
-        "/v1/chat/completions",
-        json={"model": "anthropic/claude-haiku-5-5", "messages": [{"role": "user", "content": "x"}], "stream": True},
-    ) as resp:
+    with (
+        make_client(tmp_path, config) as c,
+        c.stream(
+            "POST",
+            "/v1/chat/completions",
+            json={
+                "model": "anthropic/claude-haiku-5-5",
+                "messages": [{"role": "user", "content": "x"}],
+                "stream": True,
+            },
+        ) as resp,
+    ):
         events = chunks(resp)
     deltas = [e["choices"][0]["delta"] for e in events[:-1] if e["choices"]]
     assert [d["reasoning_content"] for d in deltas if "reasoning_content" in d] == ["hmm"]
@@ -384,7 +421,9 @@ def test_stream_error_event(client, mock):
     )
     mock.post(URL).respond(content=body, headers={"content-type": "text/event-stream"})
     with client.stream(
-        "POST", "/v1/chat/completions", json={"model": "claude", "messages": [{"role": "user", "content": "x"}], "stream": True}
+        "POST",
+        "/v1/chat/completions",
+        json={"model": "claude", "messages": [{"role": "user", "content": "x"}], "stream": True},
     ) as resp:
         events = chunks(resp)
     assert events[-1] == "[DONE]"
@@ -395,7 +434,9 @@ def test_stream_truncated(client, mock):
     body = sse({"type": "message_start", "message": {"id": "msg_t", "usage": {}}})
     mock.post(URL).respond(content=body, headers={"content-type": "text/event-stream"})
     with client.stream(
-        "POST", "/v1/chat/completions", json={"model": "claude", "messages": [{"role": "user", "content": "x"}], "stream": True}
+        "POST",
+        "/v1/chat/completions",
+        json={"model": "claude", "messages": [{"role": "user", "content": "x"}], "stream": True},
     ) as resp:
         events = chunks(resp)
     assert "message_stop" in events[-2]["error"]["message"]

@@ -204,7 +204,13 @@ def create_app(config: Config) -> FastAPI:
     async def chat_completions(request: Request) -> Response:
         body = await _read_json(request)
         provider, upstream_model = router.resolve(body.get("model"))
-        log.info("chat %s -> %s/%s%s", body.get("model"), provider.name, upstream_model, " (stream)" if body.get("stream") else "")
+        log.info(
+            "chat %s -> %s/%s%s",
+            body.get("model"),
+            provider.name,
+            upstream_model,
+            " (stream)" if body.get("stream") else "",
+        )
         return await provider.chat(request.app.state.client, body, upstream_model, body["model"])
 
     @app.post("/v1/embeddings")

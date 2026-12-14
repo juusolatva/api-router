@@ -37,7 +37,9 @@ class RouterError(Exception):
         return JSONResponse(self.body(), status_code=self.status)
 
 
-def error_body(status: int, message: str, code: str | None = None, param: str | None = None, type_: str | None = None) -> dict:
+def error_body(
+    status: int, message: str, code: str | None = None, param: str | None = None, type_: str | None = None
+) -> dict:
     return {
         "error": {
             "message": message,

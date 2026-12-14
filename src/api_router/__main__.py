@@ -26,7 +26,9 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=args.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     load_dotenv(args.env_file)
 
-    config_path = args.config or (Path(os.environ["API_ROUTER_CONFIG"]) if os.environ.get("API_ROUTER_CONFIG") else None)
+    config_path = args.config or (
+        Path(os.environ["API_ROUTER_CONFIG"]) if os.environ.get("API_ROUTER_CONFIG") else None
+    )
     if config_path is None and Path("config.toml").is_file():
         config_path = Path("config.toml")
     if config_path is not None and not config_path.is_file():

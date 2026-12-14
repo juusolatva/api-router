@@ -73,7 +73,10 @@ def test_models_aggregates_and_tolerates_failures(client, mock):
     mock.get(f"{GEMINI}/models").respond(json={"data": [{"id": "models/gemini-flash"}]})
     mock.get(f"{OPENAI}/models").respond(500, json={"error": {"message": "boom"}})
     mock.get(f"{ANTHROPIC}/models").respond(
-        json={"data": [{"type": "model", "id": "claude-haiku-5-5", "display_name": "Claude Haiku 5.5"}], "has_more": False}
+        json={
+            "data": [{"type": "model", "id": "claude-haiku-5-5", "display_name": "Claude Haiku 5.5"}],
+            "has_more": False,
+        }
     )
     resp = client.get("/v1/models")
     assert resp.status_code == 200

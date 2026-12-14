@@ -184,7 +184,11 @@ def test_stream_no_argument_tool_gets_empty_object():
     translator, chunks = run_events(
         [
             {"type": "message_start", "message": {"id": "m", "usage": {}}},
-            {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "t", "name": "now", "input": {}}},
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "tool_use", "id": "t", "name": "now", "input": {}},
+            },
             {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": ""}},
             {"type": "content_block_stop", "index": 0},
             {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 3}},
@@ -221,7 +225,9 @@ def test_failed_stream_is_not_cached(client, mock):
     )
     mock.post(f"{ANTHROPIC}/messages").respond(content=body.encode(), headers={"content-type": "text/event-stream"})
     with client.stream(
-        "POST", "/v1/chat/completions", json={"model": "claude", "messages": [{"role": "user", "content": "x"}], "stream": True}
+        "POST",
+        "/v1/chat/completions",
+        json={"model": "claude", "messages": [{"role": "user", "content": "x"}], "stream": True},
     ) as resp:
         list(resp.iter_lines())
     provider = client.app.state.router.providers["anthropic"]
@@ -239,7 +245,9 @@ def test_stream_skips_events_that_are_not_objects(client, mock):
     )
     mock.post(f"{ANTHROPIC}/messages").respond(content=body.encode(), headers={"content-type": "text/event-stream"})
     with client.stream(
-        "POST", "/v1/chat/completions", json={"model": "claude", "messages": [{"role": "user", "content": "x"}], "stream": True}
+        "POST",
+        "/v1/chat/completions",
+        json={"model": "claude", "messages": [{"role": "user", "content": "x"}], "stream": True},
     ) as resp:
         lines = [line for line in resp.iter_lines() if line]
     assert lines[-1] == "data: [DONE]"
@@ -259,7 +267,11 @@ def test_edited_history_is_not_replaced_by_cache():
     )
     history = lambda text, args: [  # noqa: E731
         {"role": "user", "content": "q"},
-        {"role": "assistant", "content": text, "tool_calls": [{"id": "t1", "function": {"name": "f", "arguments": args}}]},
+        {
+            "role": "assistant",
+            "content": text,
+            "tool_calls": [{"id": "t1", "function": {"name": "f", "arguments": args}}],
+        },
         {"role": "tool", "tool_call_id": "t1", "content": "r"},
     ]
     same = build_request({"messages": history("A", '{"x": 1}')}, "m", CFG, cache)
@@ -287,7 +299,10 @@ def test_edited_history_is_not_replaced_by_cache():
             "tools": [{"function": {"name": "f"}}],
             "tool_choice": {"type": "function", "function": {}},
         },
-        {"messages": [{"role": "user", "content": "x"}], "response_format": {"type": "json_schema", "json_schema": "s"}},
+        {
+            "messages": [{"role": "user", "content": "x"}],
+            "response_format": {"type": "json_schema", "json_schema": "s"},
+        },
     ],
 )
 def test_malformed_requests_are_400(body):

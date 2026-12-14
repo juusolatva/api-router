@@ -40,19 +40,43 @@ FINISH_REASONS = {
 }
 
 # OpenAI reasoning_effort -> Anthropic output_config.effort
-EFFORTS = {"none": "low", "minimal": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}
+EFFORTS = {
+    "none": "low",
+    "minimal": "low",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "max",
+}
 
 # Request fields with no Anthropic equivalent. Sampling parameters are rejected
 # outright by API version 2026-10-21, so they are dropped rather than forwarded.
 IGNORED_FIELDS = (
-    "temperature", "top_p", "top_k", "seed", "frequency_penalty", "presence_penalty",
-    "logit_bias", "logprobs", "top_logprobs", "store", "service_tier", "modalities",
-    "audio", "prediction", "web_search_options", "functions", "function_call",
+    "temperature",
+    "top_p",
+    "top_k",
+    "seed",
+    "frequency_penalty",
+    "presence_penalty",
+    "logit_bias",
+    "logprobs",
+    "top_logprobs",
+    "store",
+    "service_tier",
+    "modalities",
+    "audio",
+    "prediction",
+    "web_search_options",
+    "functions",
+    "function_call",
 )
 
 DATA_URI_PREFIX = "data:"
 
-JSON_OBJECT_INSTRUCTION = "Respond only with a single valid JSON object. Do not wrap it in Markdown or add any other text."
+JSON_OBJECT_INSTRUCTION = (
+    "Respond only with a single valid JSON object. Do not wrap it in Markdown or add any other text."
+)
 
 
 class TurnCache:
@@ -107,7 +131,9 @@ def _turn_signature(blocks: list[dict]) -> tuple:
 def _parse_data_uri(url: str) -> tuple[str, str]:
     header, _, data = url.partition(",")
     if not header.startswith(DATA_URI_PREFIX) or ";base64" not in header or not data:
-        raise RouterError(400, "image and file data URIs must be base64-encoded (data:<type>;base64,...)", param="messages")
+        raise RouterError(
+            400, "image and file data URIs must be base64-encoded (data:<type>;base64,...)", param="messages"
+        )
     media_type = header[len(DATA_URI_PREFIX) :].split(";")[0]
     return media_type, data
 
@@ -282,9 +308,13 @@ def translate_messages(messages: object, cache: TurnCache) -> tuple[str, list[di
             _append_turn(turns, *_message_turn(msg, cache))
 
     if not turns:
-        raise RouterError(400, "messages must contain at least one non-empty user or assistant message", param="messages")
+        raise RouterError(
+            400, "messages must contain at least one non-empty user or assistant message", param="messages"
+        )
 
-    out = [{"role": role, "content": _tool_results_first(blocks) if role == "user" else blocks} for role, blocks in turns]
+    out = [
+        {"role": role, "content": _tool_results_first(blocks) if role == "user" else blocks} for role, blocks in turns
+    ]
     return "\n\n".join(part for part in system_parts if part), out
 
 
@@ -448,7 +478,10 @@ def to_openai_response(msg: dict, requested_model: str, expose_thinking: bool) -
                 {
                     "id": block["id"],
                     "type": "function",
-                    "function": {"name": block["name"], "arguments": json.dumps(block.get("input", {}), ensure_ascii=False)},
+                    "function": {
+                        "name": block["name"],
+                        "arguments": json.dumps(block.get("input", {}), ensure_ascii=False),
+                    },
                 }
             )
     message: dict = {"role": "assistant", "content": "".join(texts) if texts or not tool_calls else None}
@@ -601,7 +634,10 @@ class StreamTranslator:
     def _on_error(self, event: dict) -> list[bytes]:
         err = event.get("error") or {}
         self.finished = True
-        return [sse_error(502, f"[anthropic] {err.get('type', 'error')}: {err.get('message', 'stream error')}"), SSE_DONE]
+        return [
+            sse_error(502, f"[anthropic] {err.get('type', 'error')}: {err.get('message', 'stream error')}"),
+            SSE_DONE,
+        ]
 
     def _arguments_chunk(self, index: int, arguments: str) -> bytes:
         return self._chunk({"tool_calls": [{"index": self.tool_index[index], "function": {"arguments": arguments}}]})

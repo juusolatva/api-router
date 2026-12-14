@@ -44,7 +44,7 @@ base_url = "https://proxy.example.com/v1/"
 
 def test_disabled_provider(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "x")
-    config = load_config(write(tmp_path, '[providers.openai]\nenabled = false\n'))
+    config = load_config(write(tmp_path, "[providers.openai]\nenabled = false\n"))
     assert config.providers == {}
 
 
