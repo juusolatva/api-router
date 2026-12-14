@@ -8,7 +8,15 @@ import httpx
 from fastapi.responses import Response
 
 from ..errors import RouterError
-from .base import MODELS_TIMEOUT, Provider, UpstreamHTTPError, sse_error, streaming_response
+from .base import (
+    JSON_MEDIA_TYPE,
+    MODELS_TIMEOUT,
+    SSE_DONE,
+    Provider,
+    UpstreamHTTPError,
+    sse_error,
+    streaming_response,
+)
 
 log = logging.getLogger(__name__)
 
@@ -24,7 +32,7 @@ DEFAULT_DROPS: dict[str, tuple[str, ...]] = {
 
 class OpenAICompatProvider(Provider):
     def headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": JSON_MEDIA_TYPE}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
         return headers
@@ -32,7 +40,7 @@ class OpenAICompatProvider(Provider):
     async def list_models(self, client: httpx.AsyncClient) -> list[str]:
         if self.config.models:
             return list(self.config.models)
-        data = await self.get_json(client, "models", timeout=MODELS_TIMEOUT)
+        data = await self.get_json(client, "models", read_timeout=MODELS_TIMEOUT)
         items = data.get("data")
         if not isinstance(items, list):
             raise RouterError(502, f"[{self.name}] /models response has no data list")
@@ -61,9 +69,8 @@ class OpenAICompatProvider(Provider):
                 value = payload.pop("max_completion_tokens")
                 payload.setdefault("max_tokens", value)
 
-        if kind == "mistral":
-            if "seed" in payload:
-                payload.setdefault("random_seed", payload.pop("seed"))
+        if kind == "mistral" and "seed" in payload:
+            payload.setdefault("random_seed", payload.pop("seed"))
 
         for key in (*DEFAULT_DROPS.get(kind, ()), *self.config.drop_params):
             payload.pop(key, None)
@@ -76,7 +83,7 @@ class OpenAICompatProvider(Provider):
             resp = await self.post_json(client, "chat/completions", payload)
             if resp.status_code >= 400:
                 return self.upstream_error_response(resp)
-            return Response(resp.content, status_code=resp.status_code, media_type="application/json")
+            return Response(resp.content, status_code=resp.status_code, media_type=JSON_MEDIA_TYPE)
 
         try:
             resp = await self.open_stream(client, "chat/completions", payload)
@@ -90,7 +97,7 @@ class OpenAICompatProvider(Provider):
             except httpx.HTTPError as exc:
                 log.warning("[%s] stream interrupted: %s", self.name, exc)
                 yield sse_error(502, f"[{self.name}] stream interrupted: {type(exc).__name__}")
-                yield b"data: [DONE]\n\n"
+                yield SSE_DONE
             finally:
                 await resp.aclose()
 
@@ -104,4 +111,4 @@ class OpenAICompatProvider(Provider):
         resp = await self.post_json(client, "embeddings", payload)
         if resp.status_code >= 400:
             return self.upstream_error_response(resp)
-        return Response(resp.content, status_code=resp.status_code, media_type="application/json")
+        return Response(resp.content, status_code=resp.status_code, media_type=JSON_MEDIA_TYPE)

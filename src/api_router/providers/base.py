@@ -19,6 +19,8 @@ log = logging.getLogger(__name__)
 CONNECT_TIMEOUT = 10.0
 MODELS_TIMEOUT = 15.0
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+SSE_DONE = b"data: [DONE]\n\n"
+JSON_MEDIA_TYPE = "application/json"
 
 
 class Provider:
@@ -52,9 +54,9 @@ class Provider:
         return httpx.Timeout(read if read is not None else self.config.timeout, connect=CONNECT_TIMEOUT)
 
     async def get_json(
-        self, client: httpx.AsyncClient, path: str, params: dict | None = None, timeout: float | None = None
+        self, client: httpx.AsyncClient, path: str, params: dict | None = None, read_timeout: float | None = None
     ) -> dict:
-        resp = await self._send(client, "GET", path, params=params, timeout=self.timeout(timeout))
+        resp = await self._send(client, "GET", path, params=params, timeout=self.timeout(read_timeout))
         if resp.status_code >= 400:
             body = normalize_upstream_error(resp.status_code, resp.content, self.name)
             raise RouterError(resp.status_code, body["error"]["message"])

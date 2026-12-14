@@ -63,8 +63,8 @@ def normalize_upstream_error(status: int, content: bytes, provider: str) -> dict
     if isinstance(data, dict):
         err = data.get("error")
         if isinstance(err, dict):
-            # Anthropic: {"type": "error", "error": {"type": ..., "message": ...}}
-            # OpenAI/Gemini: {"error": {"message", "type", "code", "param"}}
+            # Anthropic nests type and message in an "error" object next to type "error";
+            # OpenAI and Gemini put message, type, code and param in the "error" object.
             message = err.get("message") or json.dumps(err)
             code = err.get("code")
             return error_body(

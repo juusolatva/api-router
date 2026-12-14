@@ -13,7 +13,17 @@ import httpx
 from fastapi.responses import JSONResponse, Response
 
 from ..errors import RouterError
-from .base import MODELS_TIMEOUT, Provider, UpstreamHTTPError, iter_sse_data, sse_error, sse_event, streaming_response
+from .base import (
+    JSON_MEDIA_TYPE,
+    MODELS_TIMEOUT,
+    SSE_DONE,
+    Provider,
+    UpstreamHTTPError,
+    iter_sse_data,
+    sse_error,
+    sse_event,
+    streaming_response,
+)
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +47,8 @@ IGNORED_FIELDS = (
     "logit_bias", "logprobs", "top_logprobs", "store", "service_tier", "modalities",
     "audio", "prediction", "web_search_options", "functions", "function_call",
 )
+
+DATA_URI_PREFIX = "data:"
 
 JSON_OBJECT_INSTRUCTION = "Respond only with a single valid JSON object. Do not wrap it in Markdown or add any other text."
 
@@ -92,9 +104,9 @@ def _turn_signature(blocks: list[dict]) -> tuple:
 
 def _parse_data_uri(url: str) -> tuple[str, str]:
     header, _, data = url.partition(",")
-    if not header.startswith("data:") or ";base64" not in header or not data:
+    if not header.startswith(DATA_URI_PREFIX) or ";base64" not in header or not data:
         raise RouterError(400, "image and file data URIs must be base64-encoded (data:<type>;base64,...)", param="messages")
-    media_type = header[len("data:") :].split(";")[0]
+    media_type = header[len(DATA_URI_PREFIX) :].split(";")[0]
     return media_type, data
 
 
@@ -108,14 +120,14 @@ def _part_to_block(part: dict) -> dict | None:
         url = image.get("url") if isinstance(image, dict) else image
         if not isinstance(url, str) or not url:
             raise RouterError(400, "image_url part is missing its url", param="messages")
-        if url.startswith("data:"):
+        if url.startswith(DATA_URI_PREFIX):
             media_type, data = _parse_data_uri(url)
             return {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}}
         return {"type": "image", "source": {"type": "url", "url": url}}
     if ptype == "file":
         file = part.get("file") or {}
         file_data = file.get("file_data")
-        if isinstance(file_data, str) and file_data.startswith("data:"):
+        if isinstance(file_data, str) and file_data.startswith(DATA_URI_PREFIX):
             media_type, data = _parse_data_uri(file_data)
             if media_type == "application/pdf":
                 return {"type": "document", "source": {"type": "base64", "media_type": media_type, "data": data}}
@@ -202,8 +214,12 @@ def _tool_result_block(msg: dict) -> dict:
     content = msg.get("content")
     if isinstance(content, list):
         result = _content_blocks(content)
+    elif isinstance(content, str):
+        result = content
+    elif content is None:
+        result = ""
     else:
-        result = content if isinstance(content, str) else ("" if content is None else json.dumps(content))
+        result = json.dumps(content)
     return {"type": "tool_result", "tool_use_id": tool_call_id, "content": result}
 
 
@@ -547,13 +563,13 @@ class StreamTranslator:
                         }
                     )
                 )
-            out.append(b"data: [DONE]\n\n")
+            out.append(SSE_DONE)
 
         elif etype == "error":
             err = event.get("error") or {}
             self.finished = True
             out.append(sse_error(502, f"[anthropic] {err.get('type', 'error')}: {err.get('message', 'stream error')}"))
-            out.append(b"data: [DONE]\n\n")
+            out.append(SSE_DONE)
 
         # ping and unknown events are ignored.
         return out
@@ -569,7 +585,7 @@ class AnthropicProvider(Provider):
 
     def headers(self) -> dict[str, str]:
         return {
-            "Content-Type": "application/json",
+            "Content-Type": JSON_MEDIA_TYPE,
             "x-api-key": self.config.api_key or "",
             "anthropic-version": self.config.anthropic_version,
         }
@@ -580,7 +596,7 @@ class AnthropicProvider(Provider):
         ids: list[str] = []
         params: dict = {"limit": 1000}
         while True:
-            data = await self.get_json(client, "models", params=params, timeout=MODELS_TIMEOUT)
+            data = await self.get_json(client, "models", params=params, read_timeout=MODELS_TIMEOUT)
             items = data.get("data")
             if not isinstance(items, list):
                 raise RouterError(502, f"[{self.name}] /models response has no data list")
@@ -625,13 +641,13 @@ class AnthropicProvider(Provider):
                         break
                 if not translator.finished:
                     yield sse_error(502, f"[{self.name}] stream ended before message_stop")
-                    yield b"data: [DONE]\n\n"
+                    yield SSE_DONE
                 elif translator.completed and translator.stop_reason == "tool_use":
                     self.turns.put(translator.final_blocks())
             except httpx.HTTPError as exc:
                 log.warning("[%s] stream interrupted: %s", self.name, exc)
                 yield sse_error(502, f"[{self.name}] stream interrupted: {type(exc).__name__}")
-                yield b"data: [DONE]\n\n"
+                yield SSE_DONE
             finally:
                 await resp.aclose()
 
