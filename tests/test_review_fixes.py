@@ -6,6 +6,7 @@ import os
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from api_router.config import ConfigError, ProviderConfig, load_config, load_dotenv
 from api_router.errors import RouterError
@@ -303,9 +304,51 @@ def test_edited_history_is_not_replaced_by_cache():
             "messages": [{"role": "user", "content": "x"}],
             "response_format": {"type": "json_schema", "json_schema": "s"},
         },
+        {"messages": [{"role": "user", "content": [{"type": "text", "text": 5}]}]},
+        {"messages": [{"role": "system", "content": 5}, {"role": "user", "content": "x"}]},
+        {"messages": [{"role": "system", "content": [{"type": "text", "text": 5}]}, {"role": "user", "content": "x"}]},
+        {"messages": [{"role": "assistant", "tool_calls": [{"id": "a", "function": "f"}]}]},
+        {"messages": [{"role": "assistant", "tool_calls": [{"id": ["a"], "function": {"name": "f"}}]}]},
+        {"messages": [{"role": "user", "content": "x"}], "tools": [{"type": "function", "function": "f"}]},
+        {
+            "messages": [{"role": "user", "content": "x"}],
+            "tools": [{"function": {"name": "f"}}],
+            "tool_choice": {"type": "function", "function": "f"},
+        },
+        {"messages": [{"role": "user", "content": "x"}], "max_tokens": "abc"},
+        {"messages": [{"role": "user", "content": "x"}], "max_completion_tokens": [5]},
+        {"messages": [{"role": "user", "content": "x"}], "max_tokens": float("inf")},
+        {"messages": [{"role": "user", "content": "x"}], "stop": 5},
+        {"messages": [{"role": "user", "content": "x"}], "reasoning_effort": ["high"]},
     ],
 )
 def test_malformed_requests_are_400(body):
     with pytest.raises(RouterError) as exc:
         build_request(body, "m", CFG, TurnCache())
     assert exc.value.status == 400
+
+
+def test_null_text_in_system_message_is_empty():
+    messages = [{"role": "system", "content": [{"type": "text", "text": None}]}, {"role": "user", "content": "x"}]
+    assert "system" not in build_request({"messages": messages}, "m", CFG, TurnCache())
+
+
+def test_malformed_stream_options_are_refused_before_calling_upstream(client, mock):
+    route = mock.post(f"{ANTHROPIC}/messages").respond(200)
+    body = {"model": "claude", "messages": [{"role": "user", "content": "x"}], "stream": True, "stream_options": "x"}
+    resp = client.post("/v1/chat/completions", json=body)
+    assert resp.status_code == 400
+    assert resp.json()["error"]["param"] == "stream_options"
+    assert not route.called
+
+
+def test_unexpected_exception_is_500_in_openai_shape(client, monkeypatch):
+    async def fail(*_args):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(client.app.state.router.providers["anthropic"], "chat", fail)
+    quiet = TestClient(client.app, base_url="http://localhost", raise_server_exceptions=False)
+    resp = quiet.post("/v1/chat/completions", json={"model": "claude", "messages": []})
+    assert resp.status_code == 500
+    assert resp.json()["error"]["type"] == "api_error"
+    assert "secret detail" not in resp.text

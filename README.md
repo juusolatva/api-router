@@ -88,7 +88,9 @@ endpoint is documented as a testing aid, not for production):
   `reasoning_content` (message field and stream deltas).
 
 Errors from every provider are returned in OpenAI's `{"error": {...}}` shape with the upstream
-status code, prefixed with the provider name. Timeouts are 504, connection failures 502.
+status code, prefixed with the provider name. Timeouts are 504, connection failures 502. Requests
+the router can't translate for Anthropic get a 400, and an unexpected failure inside the router is
+a 500 in the same shape.
 If one provider's model list can't be fetched, `/v1/models` still lists the others and retries
 that provider after 30 seconds.
 

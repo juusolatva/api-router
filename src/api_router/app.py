@@ -153,6 +153,23 @@ async def _read_json(request: Request) -> dict:
     return body
 
 
+def _add_error_handlers(app: FastAPI) -> None:
+    """Return every error, unexpected ones included, in OpenAI's error format."""
+
+    @app.exception_handler(RouterError)
+    async def router_error_handler(_request: Request, exc: RouterError):
+        return exc.response()
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error_handler(_request: Request, exc: StarletteHTTPException):
+        return RouterError(exc.status_code, str(exc.detail)).response()
+
+    @app.exception_handler(Exception)
+    async def unexpected_error_handler(_request: Request, _exc: Exception):
+        # Starlette re-raises the exception after this response, so uvicorn still logs the traceback.
+        return RouterError(500, "internal error in api-router; see its log").response()
+
+
 def create_app(config: Config) -> FastAPI:
     router = Router(config)
 
@@ -165,13 +182,7 @@ def create_app(config: Config) -> FastAPI:
     app = FastAPI(title="api-router", version=__version__, lifespan=lifespan)
     app.state.router = router
 
-    @app.exception_handler(RouterError)
-    async def router_error_handler(_request: Request, exc: RouterError):
-        return exc.response()
-
-    @app.exception_handler(StarletteHTTPException)
-    async def http_error_handler(_request: Request, exc: StarletteHTTPException):
-        return RouterError(exc.status_code, str(exc.detail)).response()
+    _add_error_handlers(app)
 
     allowed_hosts = _allowed_hosts(config)
 
