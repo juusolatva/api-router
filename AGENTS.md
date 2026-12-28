@@ -44,10 +44,10 @@ uv run ruff format --check .
 uv run pytest
 ```
 
-Tests fake every upstream API with `respx`, so they need no API keys. CI (`.github/workflows/ci.yml`) runs the same
-checks, checks that `uv.lock` is up to date, runs the tests on Python 3.11 to 3.14 (every version `requires-python`
-allows) and sends coverage to SonarQube Cloud. Coverage locally: `uv run coverage run -m pytest && uv run coverage
-report`.
+Tests fake every upstream API with `respx`, so they need no API keys. CI (`.github/workflows/ci.yml`) runs on
+pushes to `main`, pull requests and weekly. It runs the same checks, checks that `uv.lock` is up to date, runs the
+tests on Python 3.11 to 3.14 (every version `requires-python` allows; keep the README's Python badge in step) and
+sends coverage to SonarQube Cloud. Coverage locally: `uv run coverage run -m pytest && uv run coverage report`.
 
 The other checks:
 

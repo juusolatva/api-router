@@ -1,5 +1,11 @@
 # api-router
 
+[![CI](https://github.com/juusolatva/api-router/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/juusolatva/api-router/actions/workflows/ci.yml)
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=juusolatva_api-router&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=juusolatva_api-router)
+[![CodeScene Average Code Health](https://codescene.io/projects/89037/status-badges/average-code-health)](https://codescene.io/projects/89037)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=juusolatva_api-router&metric=coverage)](https://sonarcloud.io/summary/overall?id=juusolatva_api-router)
+[![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)](https://www.python.org/downloads/)
+
 A small local server that speaks the OpenAI Chat Completions API (the same one LM Studio and
 Ollama expose on `/v1`) and forwards each request to a cloud provider: **Mistral**, **Google
 Gemini**, **OpenAI** or **Anthropic Claude**, using your own API keys. Point an app that already
