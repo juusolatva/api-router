@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened]
+  schedule:
+    # Weekly, so a quiet main still has a run within the Actions retention period:
+    # without one, the README badge shows "no status".
+    - cron: '20 5 * * 1'
   workflow_dispatch:
 
 permissions:
