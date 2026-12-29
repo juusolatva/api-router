@@ -1,8 +1,13 @@
+import asyncio
 import json
 import logging
 
 import httpx
 import pytest
+from fastapi import Request
+
+from api_router.app import _read_body
+from api_router.errors import RouterError
 
 from conftest import ANTHROPIC, GEMINI, LOCAL, MISTRAL, OPENAI, make_client
 
@@ -167,6 +172,28 @@ def test_oversized_body_is_413(env, tmp_path, mock, path, encode):
     assert resp.json()["error"]["type"] == "invalid_request_error"
     assert "max_request_mb" in resp.json()["error"]["message"]
     assert not upstream.called
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected_reads"),
+    [
+        pytest.param([(b"content-length", b"3000")], 0, id="declared-length"),
+        pytest.param([], 2, id="chunked"),
+    ],
+)
+def test_oversized_body_is_not_read_to_the_end(headers, expected_reads):
+    reads = 0
+
+    async def receive():
+        nonlocal reads
+        reads += 1
+        return {"type": "http.request", "body": b"x" * 600, "more_body": reads < 5}
+
+    request = Request({"type": "http", "method": "POST", "headers": headers}, receive)
+    with pytest.raises(RouterError) as error:
+        asyncio.run(_read_body(request, max_mb=0.001))
+    assert error.value.status == 413
+    assert reads == expected_reads
 
 
 def test_chunked_body_within_limit_is_accepted(env, tmp_path, mock):

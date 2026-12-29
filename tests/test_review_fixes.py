@@ -138,6 +138,7 @@ def write(tmp_path, text):
         '[server]\nport = "abc"\n',
         "[server]\nmax_request_mb = 0\n",
         "[server]\nmax_request_mb = nan\n",
+        "[server]\nmax_request_mb = inf\n",
         'providers = ["x"]\n',
         '[providers.local]\nkind = "openai_compatible"\nbase_url = "http://x"\ntimeout = "slow"\n',
     ],

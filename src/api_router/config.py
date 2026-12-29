@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -129,8 +130,8 @@ def _number(where: str, value, cast):
 
 def _positive_number(where: str, value, cast):
     number = _number(where, value, cast)
-    if not number > 0:  # also refuses NaN
-        raise ConfigError(f"{where} must be greater than 0")
+    if not math.isfinite(number) or number <= 0:
+        raise ConfigError(f"{where} must be a finite number greater than 0")
     return number
 
 
