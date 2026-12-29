@@ -2,6 +2,7 @@ import json
 import logging
 
 import httpx
+import pytest
 
 from conftest import ANTHROPIC, GEMINI, LOCAL, MISTRAL, OPENAI, make_client
 
@@ -129,3 +130,49 @@ def test_client_model_name_cannot_forge_log_lines(client, mock, caplog):
     chat_lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("chat ")]
     escaped = "openai/gpt\\x1b[2J\\r\\nINFO api_router: forged\\u2028entry"
     assert chat_lines == [f"chat {escaped} -> {escaped}"]
+
+
+def test_request_path_cannot_put_control_characters_in_the_log(client, caplog):
+    # Python's URL parser already drops the CR and LF; ESC and U+2028 reach the log call.
+    with caplog.at_level(logging.INFO, logger="api_router"):
+        client.get("/v1/x%0d%0aINFO%20forged%1b[2J%e2%80%a8")
+    lines = [r.getMessage() for r in caplog.records if r.name == "api_router"]
+    assert len(lines) == 1
+    assert lines[0].startswith("GET /v1/xINFO forged\\x1b[2J\\u2028 -> 404 ")
+
+
+SMALL_LIMIT = """
+[server]
+max_request_mb = 0.001
+
+[providers.openai]
+kind = "openai"
+"""
+
+
+def chunked(body: bytes):
+    """Sent without a Content-Length."""
+    yield body[:600]
+    yield body[600:]
+
+
+@pytest.mark.parametrize("path", ["chat/completions", "embeddings"])
+@pytest.mark.parametrize("encode", [bytes, chunked], ids=["declared-length", "chunked"])
+def test_oversized_body_is_413(env, tmp_path, mock, path, encode):
+    upstream = mock.post(f"{OPENAI}/{path}").respond(json={})
+    body = json.dumps({"model": "openai/m", "input": "x" * 1100}).encode()
+    with make_client(tmp_path, SMALL_LIMIT) as client:
+        resp = client.post(f"/v1/{path}", content=encode(body), headers={"Content-Type": "application/json"})
+    assert resp.status_code == 413
+    assert resp.json()["error"]["type"] == "invalid_request_error"
+    assert "max_request_mb" in resp.json()["error"]["message"]
+    assert not upstream.called
+
+
+def test_chunked_body_within_limit_is_accepted(env, tmp_path, mock):
+    upstream = mock.post(f"{OPENAI}/embeddings").respond(json={"data": []})
+    body = json.dumps({"model": "openai/m", "input": "x" * 800}).encode()
+    with make_client(tmp_path, SMALL_LIMIT) as client:
+        resp = client.post("/v1/embeddings", content=chunked(body), headers={"Content-Type": "application/json"})
+    assert resp.status_code == 200
+    assert json.loads(upstream.calls.last.request.content)["input"] == "x" * 800

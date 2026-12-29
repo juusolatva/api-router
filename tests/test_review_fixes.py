@@ -136,6 +136,8 @@ def write(tmp_path, text):
         '[providers.local]\nkind = "openai_compatible"\nbase_url = "http://x"\nmodels = "gpt-4o"\n',
         '[providers.local]\nkind = "openai_compatible"\nbase_url = "http://x"\ndrop_params = "user"\n',
         '[server]\nport = "abc"\n',
+        "[server]\nmax_request_mb = 0\n",
+        "[server]\nmax_request_mb = nan\n",
         'providers = ["x"]\n',
         '[providers.local]\nkind = "openai_compatible"\nbase_url = "http://x"\ntimeout = "slow"\n',
     ],

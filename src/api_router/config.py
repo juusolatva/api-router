@@ -56,6 +56,8 @@ class ServerConfig:
     port: int = 4000
     api_key: str | None = None
     models_cache_seconds: int = 600
+    # Larger request bodies are refused with a 413 instead of being read into memory.
+    max_request_mb: float = 50.0
     default_provider: str | None = None
     # Host names clients may address the server by. Empty: loopback names when bound to
     # localhost, anything otherwise. ["*"] disables the check.
@@ -123,6 +125,13 @@ def _number(where: str, value, cast):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ConfigError(f"{where} must be a number")
     return cast(value)
+
+
+def _positive_number(where: str, value, cast):
+    number = _number(where, value, cast)
+    if not number > 0:  # also refuses NaN
+        raise ConfigError(f"{where} must be greater than 0")
+    return number
 
 
 def _table(where: str, value) -> dict:
@@ -209,6 +218,7 @@ def load_config(path: Path | None) -> Config:
         port=_number("server.port", server_raw.get("port", 4000), int),
         api_key=_env(server_raw.get("api_key_env", "ROUTER_API_KEY")),
         models_cache_seconds=_number("server.models_cache_seconds", server_raw.get("models_cache_seconds", 600), int),
+        max_request_mb=_positive_number("server.max_request_mb", server_raw.get("max_request_mb", 50.0), float),
         default_provider=server_raw.get("default_provider"),
         allowed_hosts=_str_list("server.allowed_hosts", server_raw.get("allowed_hosts")),
         cors_origins=_str_list("server.cors_origins", server_raw.get("cors_origins")),
