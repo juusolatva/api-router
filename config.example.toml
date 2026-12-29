@@ -10,6 +10,7 @@ host = "127.0.0.1"           # keep on localhost unless you set ROUTER_API_KEY
 port = 4000
 # api_key_env = "ROUTER_API_KEY"   # if this variable is set, clients must send it as a Bearer token
 models_cache_seconds = 600   # how long upstream model lists are cached
+max_request_mb = 50          # larger request bodies (images and PDFs count) get a 413
 # default_provider = "gemini"      # route model names without a "<provider>/" prefix here
 # allowed_hosts = ["my-pc.lan"]    # host names clients may use; default: localhost names when bound
 #                                  # to localhost, no check otherwise; ["*"] turns the check off

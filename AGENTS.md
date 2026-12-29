@@ -34,6 +34,9 @@ and from the Messages API.
 - Keep every error the router returns in OpenAI's `{"error": {...}}` format, streaming errors included.
 - Keep the browser protections in `app.py`: the host-name check against DNS rebinding and the
   `Content-Type: application/json` requirement against cross-site "simple" POSTs.
+- Read request bodies through `_read_json` in `app.py`, which enforces `server.max_request_mb`; never call
+  `request.json()` or `request.body()` directly.
+- Pass client-supplied values, the request path included, through `_for_log` before logging them.
 - Requests and responses follow OpenAI's Chat Completions API; don't invent fields clients wouldn't send or expect.
 
 ## Checking changes

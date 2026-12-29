@@ -111,6 +111,9 @@ The router spends your API credits, so it only listens on `127.0.0.1` by default
   localhost under its own domain name. Use `server.allowed_hosts` to add names.
 - **JSON only**: `POST` requests must use `Content-Type: application/json`, so a web page can't
   make your browser send drive-by requests to the router.
+- **Request size**: request bodies over 50 MB get a 413, so a client can't fill the router's memory with one huge
+  request. Change it with `server.max_request_mb`. There is no limit on concurrent requests; if you expose the
+  router beyond your own machine, set one in a reverse proxy.
 - **CORS** is off. List browser origins in `server.cors_origins` if a web app calls the router
   directly from the browser.
 - API keys are read from the environment, and the router never logs them itself. Upstream error

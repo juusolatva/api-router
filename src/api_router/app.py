@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import secrets
@@ -143,9 +144,31 @@ def _client_token(request: Request) -> str:
     return request.headers.get("x-api-key", "")
 
 
-async def _read_json(request: Request) -> dict:
+def _declared_length(request: Request) -> int:
+    """Content-Length, or 0 if it is missing or malformed."""
+    value = request.headers.get("content-length", "")
+    return int(value) if value.isdecimal() else 0
+
+
+async def _read_body(request: Request, max_mb: float) -> bytearray:
+    """The request body, refused with a 413 as soon as it is known to exceed the limit."""
+    max_bytes = max_mb * 1024 * 1024
+    too_large = RouterError(413, f"request body is larger than {max_mb:g} MB (see server.max_request_mb)")
+    if _declared_length(request) > max_bytes:
+        raise too_large
+    # Chunked requests declare no length, so count what actually arrives too.
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > max_bytes:
+            raise too_large
+        body += chunk
+    return body
+
+
+async def _read_json(request: Request, max_mb: float) -> dict:
+    raw = await _read_body(request, max_mb)
     try:
-        body = await request.json()
+        body = json.loads(raw)
     except ValueError as exc:
         raise RouterError(400, "request body must be valid JSON") from exc
     if not isinstance(body, dict):
@@ -196,7 +219,7 @@ def create_app(config: Config) -> FastAPI:
         log.info(
             "%s %s -> %s (%.0f ms)",
             request.method,
-            request.url.path,
+            _for_log(request.url.path),
             response.status_code,
             (time.monotonic() - started) * 1000,
         )
@@ -228,7 +251,7 @@ def create_app(config: Config) -> FastAPI:
 
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request) -> Response:
-        body = await _read_json(request)
+        body = await _read_json(request, config.server.max_request_mb)
         provider, upstream_model = router.resolve(body.get("model"))
         log.info(
             "chat %s -> %s/%s%s",
@@ -241,7 +264,7 @@ def create_app(config: Config) -> FastAPI:
 
     @app.post("/v1/embeddings")
     async def embeddings(request: Request) -> Response:
-        body = await _read_json(request)
+        body = await _read_json(request, config.server.max_request_mb)
         provider, upstream_model = router.resolve(body.get("model"))
         return await provider.embeddings(request.app.state.client, body, upstream_model)
 
