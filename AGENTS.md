@@ -56,7 +56,8 @@ The other checks:
 
 - **SonarQube Cloud** (`sonar-project.properties`): project `juusolatva_api-router`, analysed by the `sonarqube` CI
   job; automatic analysis is off, so only CI runs the analysis. The job skips the scan with a warning when
-  `SONAR_TOKEN` is unavailable (fork pull requests). Sonar's limit for cognitive complexity is 15 per function.
+  `SONAR_TOKEN` is unavailable (fork and Dependabot pull requests; don't add it as a Dependabot secret). Sonar's limit
+  for cognitive complexity is 15 per function.
 - **CodeScene** (`.codescene/code-health-rules.json`): default rules except that tests may take up to 8 arguments
   (pytest fixtures).
 - **OSV-Scanner** (`.github/workflows/osv-scanner.yml`) scans dependencies on pushes to `main`, pull requests and

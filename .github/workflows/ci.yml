@@ -114,14 +114,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # `if:` can't read secrets, so the scan steps check this env var instead. It is empty on
-    # fork PRs (no secrets) and wherever the secret is missing; Dependabot-triggered runs read
-    # Dependabot secrets, so SONAR_TOKEN is stored there too.
+    # fork PRs (no secrets), on Dependabot-triggered runs (they read only Dependabot secrets)
+    # and wherever the secret is missing. Don't add SONAR_TOKEN as a Dependabot secret: an
+    # updated scan action could read it before review.
     env:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
       - name: Report missing token
         if: env.SONAR_TOKEN == ''
-        run: echo "::warning::SONAR_TOKEN is not available to this run (fork PR or unset secret); skipping the SonarQube scan."
+        run: echo "::warning::SONAR_TOKEN is not available to this run (fork PR, Dependabot or unset secret); skipping the SonarQube scan."
 
       - if: env.SONAR_TOKEN != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
